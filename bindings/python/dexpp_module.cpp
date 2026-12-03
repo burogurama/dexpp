@@ -1446,8 +1446,14 @@ PYBIND11_MODULE(dexpp, m)
         .def_property_readonly("manifest",
                                [](const Apk &apk) -> py::object {
                                    const Manifest *m_ = apk.manifest();
-                                   if (!m_)
+                                   if (!m_) {
+                                       // None for an APK without a manifest;
+                                       // an error for one that has a manifest
+                                       // that cannot be decoded.
+                                       if (std::optional<dex::Error> error = apk.manifest_error())
+                                           dexpp_py::raise(*error);
                                        return py::none();
+                                   }
                                    return py::cast(m_, py::return_value_policy::reference_internal,
                                                    py::cast(apk));
                                })
@@ -1465,8 +1471,13 @@ PYBIND11_MODULE(dexpp, m)
         .def_property_readonly("resources",
                                [](const Apk &apk) -> py::object {
                                    const ResourceTable *rt = apk.resources();
-                                   if (!rt)
+                                   if (!rt) {
+                                       // As for the manifest: None only when
+                                       // the APK has no resource table.
+                                       if (std::optional<dex::Error> error = apk.resources_error())
+                                           dexpp_py::raise(*error);
                                        return py::none();
+                                   }
                                    return py::cast(rt, py::return_value_policy::reference_internal,
                                                    py::cast(apk));
                                })
@@ -1474,8 +1485,12 @@ PYBIND11_MODULE(dexpp, m)
             "resolve_string",
             [](const Apk &apk, uint32_t ref) -> py::object {
                 auto s = apk.resolve_string(ref);
-                if (!s.has_value())
+                if (!s.has_value()) {
+                    // The same rule as Apk.resources, which this goes through.
+                    if (std::optional<dex::Error> error = apk.resources_error())
+                        dexpp_py::raise(*error);
                     return py::none();
+                }
                 return py::cast(std::string(*s));
             },
             py::arg("reference_id"))

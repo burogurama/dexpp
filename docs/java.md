@@ -121,7 +121,7 @@ match the exceptions of the Python binding:
 | `DEXPP_ERROR_FILE_NOT_FOUND` | `java.nio.file.NoSuchFileException` | The path does not exist. |
 | `DEXPP_ERROR_CANNOT_READ` | `java.nio.file.FileSystemException` | The path exists but cannot be read, for example a folder. |
 | `DEXPP_ERROR_CANNOT_WRITE` | `java.nio.file.FileSystemException` | The file cannot be created or written. |
-| `DEXPP_ERROR_INVALID_APK` | `InvalidApkException` | Not a ZIP archive, or an APK with no `classes.dex`. |
+| `DEXPP_ERROR_INVALID_APK` | `InvalidApkException` | Not a ZIP archive, an APK with no `classes.dex`, or a manifest or resource table that cannot be decoded. |
 | `DEXPP_ERROR_INVALID_DEX` | `InvalidDexException` | A DEX file cannot be parsed. |
 | `DEXPP_ERROR_UNSUPPORTED_DEX` | `UnsupportedDexException` | A DEX format the model does not read, such as version 41. |
 | `DEXPP_ERROR_INVALID_MODEL` | `InvalidModelException` | A model breaks rules of the DEX format; `problems()` lists them. |

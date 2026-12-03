@@ -1,8 +1,8 @@
 package io.github.burogurama.dexpp;
 
 /**
- * The file is not a ZIP archive, or the APK has no {@code classes.dex}. Its code is {@link
- * ErrorCode#INVALID_APK}.
+ * The file is not a ZIP archive, the APK has no {@code classes.dex}, or its manifest or resource
+ * table is there but cannot be decoded. Its code is {@link ErrorCode#INVALID_APK}.
  */
 public class InvalidApkException extends DexppException {
     private static final long serialVersionUID = 1L;

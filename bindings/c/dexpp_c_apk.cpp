@@ -82,6 +82,30 @@ DexppComponent component(const dex::apk::Component &c)
     return out;
 }
 
+/** The manifest of @p apk, or nullptr.  When the APK has a manifest that
+ *  cannot be decoded, the reason goes to @p err; an APK without a manifest
+ *  gives nullptr and no error. */
+const dex::apk::Manifest *manifest_of(const DexppApk *apk, DexppError **err)
+{
+    const dex::apk::Manifest *m = apk->apk.manifest();
+    if (m == nullptr) {
+        if (std::optional<dex::Error> error = apk->apk.manifest_error())
+            set_error(err, *error);
+    }
+    return m;
+}
+
+/** The resource table of @p apk, or nullptr; works like manifest_of(). */
+const dex::apk::ResourceTable *resources_of(const DexppApk *apk, DexppError **err)
+{
+    const dex::apk::ResourceTable *table = apk->apk.resources();
+    if (table == nullptr) {
+        if (std::optional<dex::Error> error = apk->apk.resources_error())
+            set_error(err, *error);
+    }
+    return table;
+}
+
 void clear(DexppComponent &c)
 {
     std::free(c.name);
@@ -164,68 +188,75 @@ int dexpp_apk_read(const DexppApk *apk, const char *name, uint8_t **out, size_t 
     return 1;
 }
 
-char *dexpp_apk_package(const DexppApk *apk)
+char *dexpp_apk_package(const DexppApk *apk, DexppError **err)
 {
-    const dex::apk::Manifest *m = apk->apk.manifest();
-    if (m == nullptr)
-        return nullptr;
-    return cstr(m->package());
+    reset(err);
+    return guarded<char *>(err, nullptr, [&]() -> char * {
+        const dex::apk::Manifest *m = manifest_of(apk, err);
+        if (m == nullptr)
+            return nullptr;
+        return cstr(m->package());
+    });
 }
 
-int dexpp_apk_manifest(const DexppApk *apk, DexppManifest *out)
+int dexpp_apk_manifest(const DexppApk *apk, DexppManifest *out, DexppError **err)
 {
-    const dex::apk::Manifest *m = apk->apk.manifest();
-    if (m == nullptr)
-        return 0;
-    DexppManifest r{};
-    r.package = cstr(m->package());
-    r.has_version_code = m->version_code().has_value() ? 1 : 0;
-    r.version_code = m->version_code().value_or(0);
-    r.version_code_reference = m->version_code_reference().value_or(0);
-    r.version_code_unknown = m->version_code_unknown() ? 1 : 0;
-    r.version_name = optional_string(m->version_name());
-    r.version_name_reference = m->version_name_reference().value_or(0);
-    r.version_name_unknown = m->version_name_unknown() ? 1 : 0;
-    r.has_min_sdk = m->min_sdk().has_value() ? 1 : 0;
-    r.min_sdk = m->min_sdk().value_or(0);
-    r.min_sdk_reference = m->min_sdk_reference().value_or(0);
-    r.min_sdk_unknown = m->min_sdk_unknown() ? 1 : 0;
-    r.has_target_sdk = m->target_sdk().has_value() ? 1 : 0;
-    r.target_sdk = m->target_sdk().value_or(0);
-    r.target_sdk_reference = m->target_sdk_reference().value_or(0);
-    r.target_sdk_unknown = m->target_sdk_unknown() ? 1 : 0;
-    r.permissions = string_array(m->permissions(), &r.permission_count);
+    reset(err);
+    return guarded<int>(err, 0, [&]() -> int {
+        const dex::apk::Manifest *m = manifest_of(apk, err);
+        if (m == nullptr)
+            return 0;
+        DexppManifest r{};
+        r.package = cstr(m->package());
+        r.has_version_code = m->version_code().has_value() ? 1 : 0;
+        r.version_code = m->version_code().value_or(0);
+        r.version_code_reference = m->version_code_reference().value_or(0);
+        r.version_code_unknown = m->version_code_unknown() ? 1 : 0;
+        r.version_name = optional_string(m->version_name());
+        r.version_name_reference = m->version_name_reference().value_or(0);
+        r.version_name_unknown = m->version_name_unknown() ? 1 : 0;
+        r.has_min_sdk = m->min_sdk().has_value() ? 1 : 0;
+        r.min_sdk = m->min_sdk().value_or(0);
+        r.min_sdk_reference = m->min_sdk_reference().value_or(0);
+        r.min_sdk_unknown = m->min_sdk_unknown() ? 1 : 0;
+        r.has_target_sdk = m->target_sdk().has_value() ? 1 : 0;
+        r.target_sdk = m->target_sdk().value_or(0);
+        r.target_sdk_reference = m->target_sdk_reference().value_or(0);
+        r.target_sdk_unknown = m->target_sdk_unknown() ? 1 : 0;
+        r.permissions = string_array(m->permissions(), &r.permission_count);
 
-    const std::vector<std::string> &declared = m->declared_permissions();
-    r.declared_permission_count = declared.size();
-    r.declared_permissions = alloc_array<DexppDeclaredPermission>(declared.size());
-    for (std::size_t i = 0; i < declared.size(); ++i) {
-        std::optional<int> level = m->declared_permission_protection_level(declared[i]);
-        r.declared_permissions[i] = DexppDeclaredPermission{
-            cstr(declared[i]), level.has_value() ? 1 : 0, static_cast<int32_t>(level.value_or(0)),
-            m->declared_permission_protection_level_varies(declared[i]) ? 1 : 0};
-    }
+        const std::vector<std::string> &declared = m->declared_permissions();
+        r.declared_permission_count = declared.size();
+        r.declared_permissions = alloc_array<DexppDeclaredPermission>(declared.size());
+        for (std::size_t i = 0; i < declared.size(); ++i) {
+            std::optional<int> level = m->declared_permission_protection_level(declared[i]);
+            r.declared_permissions[i] = DexppDeclaredPermission{
+                cstr(declared[i]), level.has_value() ? 1 : 0,
+                static_cast<int32_t>(level.value_or(0)),
+                m->declared_permission_protection_level_varies(declared[i]) ? 1 : 0};
+        }
 
-    const std::vector<dex::apk::Component> &components = m->components();
-    r.component_count = components.size();
-    r.components = alloc_array<DexppComponent>(components.size());
-    for (std::size_t i = 0; i < components.size(); ++i)
-        r.components[i] = component(components[i]);
+        const std::vector<dex::apk::Component> &components = m->components();
+        r.component_count = components.size();
+        r.components = alloc_array<DexppComponent>(components.size());
+        for (std::size_t i = 0; i < components.size(); ++i)
+            r.components[i] = component(components[i]);
 
-    r.launcher_activity = optional_string(m->launcher_activity());
-    r.debuggable = tri_state(m->debuggable());
-    r.debuggable_reference = m->debuggable_reference().value_or(0);
-    r.debuggable_unknown = m->debuggable_unknown() ? 1 : 0;
-    r.debuggable_varies = m->debuggable_varies() ? 1 : 0;
-    r.allow_backup = tri_state(m->allow_backup());
-    r.allow_backup_reference = m->allow_backup_reference().value_or(0);
-    r.allow_backup_unknown = m->allow_backup_unknown() ? 1 : 0;
-    r.allow_backup_varies = m->allow_backup_varies() ? 1 : 0;
-    r.application_permission = optional_string(m->application_permission());
-    r.application_permission_reference = m->application_permission_reference().value_or(0);
-    r.application_permission_unknown = m->application_permission_unknown() ? 1 : 0;
-    *out = r;
-    return 1;
+        r.launcher_activity = optional_string(m->launcher_activity());
+        r.debuggable = tri_state(m->debuggable());
+        r.debuggable_reference = m->debuggable_reference().value_or(0);
+        r.debuggable_unknown = m->debuggable_unknown() ? 1 : 0;
+        r.debuggable_varies = m->debuggable_varies() ? 1 : 0;
+        r.allow_backup = tri_state(m->allow_backup());
+        r.allow_backup_reference = m->allow_backup_reference().value_or(0);
+        r.allow_backup_unknown = m->allow_backup_unknown() ? 1 : 0;
+        r.allow_backup_varies = m->allow_backup_varies() ? 1 : 0;
+        r.application_permission = optional_string(m->application_permission());
+        r.application_permission_reference = m->application_permission_reference().value_or(0);
+        r.application_permission_unknown = m->application_permission_unknown() ? 1 : 0;
+        *out = r;
+        return 1;
+    });
 }
 
 void dexpp_manifest_clear(DexppManifest *manifest)
@@ -245,24 +276,35 @@ void dexpp_manifest_clear(DexppManifest *manifest)
     *manifest = DexppManifest{};
 }
 
-int dexpp_apk_has_resources(const DexppApk *apk) { return apk->apk.resources() != nullptr ? 1 : 0; }
-
-int dexpp_apk_resources_empty(const DexppApk *apk)
+int dexpp_apk_has_resources(const DexppApk *apk, DexppError **err)
 {
-    const dex::apk::ResourceTable *table = apk->apk.resources();
-    return table == nullptr || table->empty() ? 1 : 0;
+    reset(err);
+    return guarded<int>(err, 0, [&]() -> int { return resources_of(apk, err) != nullptr ? 1 : 0; });
 }
 
-int dexpp_apk_resource_name(const DexppApk *apk, uint32_t id, DexppResourceName *out)
+int dexpp_apk_resources_empty(const DexppApk *apk, DexppError **err)
 {
-    const dex::apk::ResourceTable *table = apk->apk.resources();
-    if (table == nullptr)
-        return 0;
-    std::optional<dex::apk::ResourceName> name = table->name_of(id);
-    if (!name)
-        return 0;
-    *out = DexppResourceName{cstr(name->package), cstr(name->type), cstr(name->entry)};
-    return 1;
+    reset(err);
+    return guarded<int>(err, 1, [&]() -> int {
+        const dex::apk::ResourceTable *table = resources_of(apk, err);
+        return table == nullptr || table->empty() ? 1 : 0;
+    });
+}
+
+int dexpp_apk_resource_name(const DexppApk *apk, uint32_t id, DexppResourceName *out,
+                            DexppError **err)
+{
+    reset(err);
+    return guarded<int>(err, 0, [&]() -> int {
+        const dex::apk::ResourceTable *table = resources_of(apk, err);
+        if (table == nullptr)
+            return 0;
+        std::optional<dex::apk::ResourceName> name = table->name_of(id);
+        if (!name)
+            return 0;
+        *out = DexppResourceName{cstr(name->package), cstr(name->type), cstr(name->entry)};
+        return 1;
+    });
 }
 
 void dexpp_resource_name_clear(DexppResourceName *name)
@@ -273,38 +315,48 @@ void dexpp_resource_name_clear(DexppResourceName *name)
     *name = DexppResourceName{};
 }
 
-int dexpp_apk_resolve_string(const DexppApk *apk, uint32_t id, DexppText *out)
+int dexpp_apk_resolve_string(const DexppApk *apk, uint32_t id, DexppText *out, DexppError **err)
 {
-    std::optional<std::string_view> value = apk->apk.resolve_string(id);
-    if (!value)
-        return 0;
-    *out = text(*value);
-    return 1;
+    reset(err);
+    return guarded<int>(err, 0, [&]() -> int {
+        const dex::apk::ResourceTable *table = resources_of(apk, err);
+        if (table == nullptr)
+            return 0;
+        std::optional<std::string_view> value = table->resolve_string(id);
+        if (!value)
+            return 0;
+        *out = text(*value);
+        return 1;
+    });
 }
 
-DexppResourceValue *dexpp_apk_resource_values(const DexppApk *apk, uint32_t id, size_t *count)
+DexppResourceValue *dexpp_apk_resource_values(const DexppApk *apk, uint32_t id, size_t *count,
+                                              DexppError **err)
 {
+    reset(err);
     *count = 0;
-    const dex::apk::ResourceTable *table = apk->apk.resources();
-    if (table == nullptr)
-        return nullptr;
-    std::vector<dex::apk::ResourceValue> values = table->values(id);
-    DexppResourceValue *out = alloc_array<DexppResourceValue>(values.size());
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        const dex::apk::ResourceValue &v = values[i];
-        DexppResourceValue &o = out[i];
-        o.configuration = cstr(v.configuration);
-        o.type = v.type;
-        o.data = v.data;
-        if (v.string.has_value())
-            o.string = text(*v.string);
-        o.boolean = tri_state(v.as_bool());
-        std::optional<int64_t> integer = v.as_int();
-        o.has_integer = integer.has_value() ? 1 : 0;
-        o.integer = integer.value_or(0);
-    }
-    *count = values.size();
-    return out;
+    return guarded<DexppResourceValue *>(err, nullptr, [&]() -> DexppResourceValue * {
+        const dex::apk::ResourceTable *table = resources_of(apk, err);
+        if (table == nullptr)
+            return nullptr;
+        std::vector<dex::apk::ResourceValue> values = table->values(id);
+        DexppResourceValue *out = alloc_array<DexppResourceValue>(values.size());
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            const dex::apk::ResourceValue &v = values[i];
+            DexppResourceValue &o = out[i];
+            o.configuration = cstr(v.configuration);
+            o.type = v.type;
+            o.data = v.data;
+            if (v.string.has_value())
+                o.string = text(*v.string);
+            o.boolean = tri_state(v.as_bool());
+            std::optional<int64_t> integer = v.as_int();
+            o.has_integer = integer.has_value() ? 1 : 0;
+            o.integer = integer.value_or(0);
+        }
+        *count = values.size();
+        return out;
+    });
 }
 
 void dexpp_resource_value_array_free(DexppResourceValue *values, size_t count)
@@ -316,40 +368,50 @@ void dexpp_resource_value_array_free(DexppResourceValue *values, size_t count)
     std::free(values);
 }
 
-int dexpp_apk_resolve_bool(const DexppApk *apk, uint32_t id, int *out)
+int dexpp_apk_resolve_bool(const DexppApk *apk, uint32_t id, int *out, DexppError **err)
 {
-    const dex::apk::ResourceTable *table = apk->apk.resources();
-    if (table == nullptr)
-        return 0;
-    std::optional<bool> value = table->resolve_bool(id);
-    if (!value)
-        return 0;
-    *out = *value ? 1 : 0;
-    return 1;
+    reset(err);
+    return guarded<int>(err, 0, [&]() -> int {
+        const dex::apk::ResourceTable *table = resources_of(apk, err);
+        if (table == nullptr)
+            return 0;
+        std::optional<bool> value = table->resolve_bool(id);
+        if (!value)
+            return 0;
+        *out = *value ? 1 : 0;
+        return 1;
+    });
 }
 
-int dexpp_apk_resolve_int(const DexppApk *apk, uint32_t id, int64_t *out)
+int dexpp_apk_resolve_int(const DexppApk *apk, uint32_t id, int64_t *out, DexppError **err)
 {
-    const dex::apk::ResourceTable *table = apk->apk.resources();
-    if (table == nullptr)
-        return 0;
-    std::optional<int64_t> value = table->resolve_int(id);
-    if (!value)
-        return 0;
-    *out = *value;
-    return 1;
+    reset(err);
+    return guarded<int>(err, 0, [&]() -> int {
+        const dex::apk::ResourceTable *table = resources_of(apk, err);
+        if (table == nullptr)
+            return 0;
+        std::optional<int64_t> value = table->resolve_int(id);
+        if (!value)
+            return 0;
+        *out = *value;
+        return 1;
+    });
 }
 
-int dexpp_apk_resource_id(const DexppApk *apk, const char *type, const char *entry, uint32_t *out)
+int dexpp_apk_resource_id(const DexppApk *apk, const char *type, const char *entry, uint32_t *out,
+                          DexppError **err)
 {
-    const dex::apk::ResourceTable *table = apk->apk.resources();
-    if (table == nullptr)
-        return 0;
-    std::optional<uint32_t> id = table->id_of(type, entry);
-    if (!id)
-        return 0;
-    *out = *id;
-    return 1;
+    reset(err);
+    return guarded<int>(err, 0, [&]() -> int {
+        const dex::apk::ResourceTable *table = resources_of(apk, err);
+        if (table == nullptr)
+            return 0;
+        std::optional<uint32_t> id = table->id_of(type, entry);
+        if (!id)
+            return 0;
+        *out = *id;
+        return 1;
+    });
 }
 
 void dexpp_apk_signing(const DexppApk *apk, DexppSigningInfo *out)

@@ -480,13 +480,159 @@ class ApkTest {
 
     @Test
     void anApkWithoutAManifestOrResources() throws IOException {
-        // app.apk is a ZIP of DEX files only.
-        try (Apk apk = apk("app.apk")) {
+        // multidex.apk is a ZIP of DEX files only. Nothing there is not an error.
+        try (Apk apk = apk("multidex.apk")) {
             assertEquals(Optional.empty(), apk.manifest());
             assertEquals(Optional.empty(), apk.packageName());
             assertEquals(Optional.empty(), apk.resources());
             assertEquals(Optional.empty(), apk.resolveString(0x7f010000));
             assertFalse(apk.signing().isSigned());
+        }
+        // The same file name in a folder is another entry.
+        byte[] nested = zip(Map.of("assets/AndroidManifest.xml", NOT_A_COMPILED_FILE), List.of());
+        try (Apk apk = Apk.fromBytes(nested)) {
+            assertEquals(Optional.empty(), apk.manifest());
+        }
+    }
+
+    private static final byte[] NOT_A_COMPILED_FILE =
+            "this is plain text, not a compiled Android file".getBytes(StandardCharsets.US_ASCII);
+
+    /**
+     * A ZIP archive that holds the given entries, stored. Each name in {@code cannotExtract} gets a
+     * compression method that no reader has (99), in both of its headers, so the entry is listed
+     * but its data cannot be extracted.
+     */
+    private static byte[] zip(Map<String, byte[]> entries, List<String> cannotExtract)
+            throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        try (ZipOutputStream out = new ZipOutputStream(buffer)) {
+            for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+                ZipEntry entry = new ZipEntry(e.getKey());
+                entry.setMethod(ZipEntry.STORED);
+                entry.setSize(e.getValue().length);
+                CRC32 crc = new CRC32();
+                crc.update(e.getValue());
+                entry.setCrc(crc.getValue());
+                out.putNextEntry(entry);
+                out.write(e.getValue());
+                out.closeEntry();
+            }
+        }
+        byte[] archive = buffer.toByteArray();
+        for (String name : cannotExtract) {
+            byte[] encoded = name.getBytes(StandardCharsets.US_ASCII);
+            for (int at = 0; at + encoded.length <= archive.length; at++) {
+                if (!Arrays.equals(archive, at, at + encoded.length, encoded, 0, encoded.length)) {
+                    continue;
+                }
+                // The name is 30 bytes into a local file header, whose method field is at
+                // offset 8, and 46 bytes into a central directory header, whose method field
+                // is at offset 10.
+                if (at >= 30 && signature(archive, at - 30) == 0x04034b50) {
+                    archive[at - 22] = 99;
+                    archive[at - 21] = 0;
+                }
+                if (at >= 46 && signature(archive, at - 46) == 0x02014b50) {
+                    archive[at - 36] = 99;
+                    archive[at - 35] = 0;
+                }
+            }
+        }
+        return archive;
+    }
+
+    private static int signature(byte[] bytes, int at) {
+        return (bytes[at] & 0xff)
+                | (bytes[at + 1] & 0xff) << 8
+                | (bytes[at + 2] & 0xff) << 16
+                | (bytes[at + 3] & 0xff) << 24;
+    }
+
+    @Test
+    void aManifestThatCannotBeDecodedIsAnError() throws IOException {
+        // The entry is there, but it is not binary XML.
+        byte[] text = zip(Map.of("AndroidManifest.xml", NOT_A_COMPILED_FILE), List.of());
+        try (Apk apk = Apk.fromBytes(text, "upload.apk")) {
+            InvalidApkException e = assertThrows(InvalidApkException.class, apk::manifest);
+            assertEquals(ErrorCode.INVALID_APK, e.code());
+            assertTrue(
+                    e.getMessage().startsWith("upload.apk: AndroidManifest.xml: "), e.getMessage());
+            // The failure is kept: every call throws the same error.
+            InvalidApkException again = assertThrows(InvalidApkException.class, apk::manifest);
+            assertEquals(e.getMessage(), again.getMessage());
+            InvalidApkException fromName =
+                    assertThrows(InvalidApkException.class, apk::packageName);
+            assertEquals(e.getMessage(), fromName.getMessage());
+            // The APK has no resource table, and that is still not an error.
+            assertEquals(Optional.empty(), apk.resources());
+        }
+
+        // The entry is there, but its data cannot be extracted.
+        byte[] damaged =
+                zip(
+                        Map.of("AndroidManifest.xml", NOT_A_COMPILED_FILE),
+                        List.of("AndroidManifest.xml"));
+        try (Apk apk = Apk.fromBytes(damaged)) {
+            InvalidApkException e = assertThrows(InvalidApkException.class, apk::manifest);
+            assertEquals(
+                    "<apk>: AndroidManifest.xml: unsupported compression method 99",
+                    e.getMessage());
+            assertThrows(InvalidApkException.class, apk::packageName);
+        }
+
+        // app.apk, a fixture, holds a few bytes of text as its manifest. The message starts
+        // with the path.
+        try (Apk apk = apk("app.apk")) {
+            InvalidApkException e = assertThrows(InvalidApkException.class, apk::manifest);
+            assertTrue(
+                    e.getMessage().startsWith(data("app.apk") + ": AndroidManifest.xml: "),
+                    e.getMessage());
+        }
+    }
+
+    @Test
+    void aResourceTableThatCannotBeDecodedIsAnError() throws IOException {
+        byte[] manifest;
+        try (Apk sample = apk("sample.apk")) {
+            manifest = sample.read("AndroidManifest.xml").orElseThrow();
+        }
+
+        // The entry is there, but it is not a resource table.
+        byte[] text =
+                zip(
+                        Map.of(
+                                "AndroidManifest.xml", manifest,
+                                "resources.arsc", NOT_A_COMPILED_FILE),
+                        List.of());
+        try (Apk apk = Apk.fromBytes(text, "upload.apk")) {
+            InvalidApkException e = assertThrows(InvalidApkException.class, apk::resources);
+            assertEquals(ErrorCode.INVALID_APK, e.code());
+            assertTrue(e.getMessage().startsWith("upload.apk: resources.arsc: "), e.getMessage());
+            InvalidApkException again = assertThrows(InvalidApkException.class, apk::resources);
+            assertEquals(e.getMessage(), again.getMessage());
+            // Apk.resolveString goes through the table, so it throws the same error.
+            InvalidApkException fromResolve =
+                    assertThrows(InvalidApkException.class, () -> apk.resolveString(0x7f010000));
+            assertEquals(e.getMessage(), fromResolve.getMessage());
+            // The manifest does not need the table: it is still read.
+            assertEquals("com.example.dexpp", apk.manifest().orElseThrow().packageName());
+            assertEquals(Optional.of("com.example.dexpp"), apk.packageName());
+        }
+
+        // Binary XML is a compiled file, but not a resource table.
+        try (Apk apk = Apk.fromBytes(zip(Map.of("resources.arsc", manifest), List.of()))) {
+            assertThrows(InvalidApkException.class, apk::resources);
+        }
+
+        // The entry is there, but its data cannot be extracted.
+        byte[] damaged =
+                zip(Map.of("resources.arsc", NOT_A_COMPILED_FILE), List.of("resources.arsc"));
+        try (Apk apk = Apk.fromBytes(damaged)) {
+            InvalidApkException e = assertThrows(InvalidApkException.class, apk::resources);
+            assertEquals(
+                    "<apk>: resources.arsc: unsupported compression method 99", e.getMessage());
+            assertEquals(Optional.empty(), apk.manifest());
         }
     }
 

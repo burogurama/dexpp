@@ -24,11 +24,26 @@ func mustAPK(t *testing.T, name string) *Apk {
 
 func mustManifest(t *testing.T, apk *Apk) Manifest {
 	t.Helper()
-	m, ok := apk.Manifest()
+	m, ok, err := apk.Manifest()
+	if err != nil {
+		t.Fatalf("Manifest: %v", err)
+	}
 	if !ok {
 		t.Fatal("no manifest")
 	}
 	return m
+}
+
+func mustResources(t *testing.T, apk *Apk) *ResourceTable {
+	t.Helper()
+	rt, err := apk.Resources()
+	if err != nil {
+		t.Fatalf("Resources: %v", err)
+	}
+	if rt == nil {
+		t.Fatal("no resource table")
+	}
+	return rt
 }
 
 func TestArchiveEntries(t *testing.T) {
@@ -48,8 +63,8 @@ func TestArchiveEntries(t *testing.T) {
 func TestManifest(t *testing.T) {
 	apk := mustAPK(t, "sample.apk")
 	m := mustManifest(t, apk)
-	if pkg, ok := apk.Package(); !ok || pkg != "com.example.dexpp" || m.Package != pkg {
-		t.Errorf("Package = %q, %v; manifest says %q", pkg, ok, m.Package)
+	if pkg, ok, err := apk.Package(); err != nil || !ok || pkg != "com.example.dexpp" || m.Package != pkg {
+		t.Errorf("Package = %q, %v, %v; manifest says %q", pkg, ok, err, m.Package)
 	}
 	if m.VersionCode == nil || *m.VersionCode != 7 || m.VersionName == nil || *m.VersionName != "1.2.3" {
 		t.Errorf("version = %v, %v", m.VersionCode, m.VersionName)
@@ -268,10 +283,7 @@ func TestAliasesPathPermissionsAndExportDefaults(t *testing.T) {
 // @string/no_permission is @null. Android reads them as not written.
 func TestManifestNullValues(t *testing.T) {
 	apk := mustAPK(t, "refs.apk")
-	rt := apk.Resources()
-	if rt == nil {
-		t.Fatal("no resource table")
-	}
+	rt := mustResources(t, apk)
 	m := mustManifest(t, apk)
 	byName := map[string]Component{}
 	for _, c := range m.Components {
@@ -313,9 +325,9 @@ func TestManifestNullValues(t *testing.T) {
 
 func TestResources(t *testing.T) {
 	apk := mustAPK(t, "sample.apk")
-	rt := apk.Resources()
-	if rt == nil || rt.Empty() {
-		t.Fatal("no resource table")
+	rt := mustResources(t, apk)
+	if rt.Empty() {
+		t.Fatal("the resource table is empty")
 	}
 	appName, ok := rt.IDOf("string", "app_name")
 	if !ok || appName>>24 != 0x7f {
@@ -338,11 +350,11 @@ func TestResources(t *testing.T) {
 		t.Error("NameOf(0x7f999999) found a name")
 	}
 	// The convenience on the Apk resolves through the same table.
-	if got, ok := apk.ResolveString(appName); !ok || got != "Dexpp Sample" {
-		t.Errorf("Apk.ResolveString = %q, %v", got, ok)
+	if got, ok, err := apk.ResolveString(appName); err != nil || !ok || got != "Dexpp Sample" {
+		t.Errorf("Apk.ResolveString = %q, %v, %v", got, ok, err)
 	}
-	if _, ok := apk.ResolveString(0x7f999999); ok {
-		t.Error("Apk.ResolveString(0x7f999999) found a string")
+	if got, ok, err := apk.ResolveString(0x7f999999); err != nil || ok {
+		t.Errorf("Apk.ResolveString(0x7f999999) = %q, %v, %v", got, ok, err)
 	}
 }
 
@@ -350,10 +362,7 @@ func TestResources(t *testing.T) {
 // references (tests/data/RefsManifest.xml).
 func TestManifestReferences(t *testing.T) {
 	apk := mustAPK(t, "refs.apk")
-	rt := apk.Resources()
-	if rt == nil {
-		t.Fatal("no resource table")
-	}
+	rt := mustResources(t, apk)
 	id := func(typ, entry string) uint32 {
 		t.Helper()
 		v, ok := rt.IDOf(typ, entry)
@@ -462,10 +471,7 @@ func TestManifestReferences(t *testing.T) {
 }
 
 func TestResourceValues(t *testing.T) {
-	rt := mustAPK(t, "refs.apk").Resources()
-	if rt == nil {
-		t.Fatal("no resource table")
-	}
+	rt := mustResources(t, mustAPK(t, "refs.apk"))
 	id := func(typ, entry string) uint32 {
 		t.Helper()
 		v, ok := rt.IDOf(typ, entry)
@@ -524,10 +530,7 @@ func TestResourceValues(t *testing.T) {
 }
 
 func TestResolveBoolAndInt(t *testing.T) {
-	rt := mustAPK(t, "refs.apk").Resources()
-	if rt == nil {
-		t.Fatal("no resource table")
-	}
+	rt := mustResources(t, mustAPK(t, "refs.apk"))
 	id := func(typ, entry string) uint32 {
 		t.Helper()
 		v, ok := rt.IDOf(typ, entry)
@@ -560,22 +563,159 @@ func TestResolveBoolAndInt(t *testing.T) {
 }
 
 func TestAnApkWithoutAManifestOrResources(t *testing.T) {
-	// app.apk is a ZIP of DEX files only.
-	apk := mustAPK(t, "app.apk")
-	if _, ok := apk.Manifest(); ok {
-		t.Error("app.apk has a manifest")
+	// multidex.apk is a ZIP of DEX files only. Nothing there is not an error.
+	apk := mustAPK(t, "multidex.apk")
+	if _, ok, err := apk.Manifest(); ok || err != nil {
+		t.Errorf("Manifest = _, %v, %v; want no manifest and no error", ok, err)
 	}
-	if pkg, ok := apk.Package(); ok {
-		t.Errorf("Package = %q", pkg)
+	if pkg, ok, err := apk.Package(); ok || err != nil {
+		t.Errorf("Package = %q, %v, %v", pkg, ok, err)
 	}
-	if apk.Resources() != nil {
-		t.Error("app.apk has a resource table")
+	if rt, err := apk.Resources(); rt != nil || err != nil {
+		t.Errorf("Resources = %v, %v; want no table and no error", rt, err)
 	}
-	if _, ok := apk.ResolveString(0x7f010000); ok {
-		t.Error("ResolveString found a string without a resource table")
+	if got, ok, err := apk.ResolveString(0x7f010000); ok || err != nil {
+		t.Errorf("ResolveString without a resource table = %q, %v, %v", got, ok, err)
 	}
 	if apk.Signing().IsSigned() {
-		t.Error("app.apk is signed")
+		t.Error("multidex.apk is signed")
+	}
+}
+
+// zipEntry is one entry of an archive that zipBytes builds.
+type zipEntry struct {
+	name string
+	data []byte
+	// cannotExtract gives the entry a compression method that no reader has
+	// (99), so it is listed but its data cannot be extracted.
+	cannotExtract bool
+}
+
+// zipBytes builds a ZIP archive in memory.
+func zipBytes(t *testing.T, entries ...zipEntry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, e := range entries {
+		header := &zip.FileHeader{Name: e.name, Method: zip.Store}
+		if e.cannotExtract {
+			header.Method = 99
+		}
+		header.CompressedSize64 = uint64(len(e.data))
+		header.UncompressedSize64 = uint64(len(e.data))
+		// CreateRaw writes the header and the data as they are given.
+		f, err := w.CreateRaw(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(e.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func mustAPKBytes(t *testing.T, label string, entries ...zipEntry) *Apk {
+	t.Helper()
+	apk, err := OpenAPKBytes(zipBytes(t, entries...), label)
+	if err != nil {
+		t.Fatalf("OpenAPKBytes: %v", err)
+	}
+	t.Cleanup(apk.Close)
+	return apk
+}
+
+// wantInvalidAPK checks that err is an invalid-APK error whose message starts
+// with prefix.
+func wantInvalidAPK(t *testing.T, what string, err error, prefix string) {
+	t.Helper()
+	var e *Error
+	if !errors.Is(err, ErrInvalidAPK) || !errors.As(err, &e) || e.Code != CodeInvalidAPK {
+		t.Errorf("%s: error = %v, want an invalid-APK error", what, err)
+		return
+	}
+	if !strings.HasPrefix(e.Message, prefix) {
+		t.Errorf("%s: message %q, want prefix %q", what, e.Message, prefix)
+	}
+}
+
+var notACompiledFile = []byte("this is plain text, not a compiled Android file")
+
+func TestAManifestThatCannotBeDecodedIsAnError(t *testing.T) {
+	for name, entry := range map[string]zipEntry{
+		"not binary XML":      {name: "AndroidManifest.xml", data: notACompiledFile},
+		"cannot be extracted": {name: "AndroidManifest.xml", data: notACompiledFile, cannotExtract: true},
+	} {
+		apk := mustAPKBytes(t, "upload.apk", entry)
+		m, ok, err := apk.Manifest()
+		if ok || !reflect.DeepEqual(m, Manifest{}) {
+			t.Errorf("%s: Manifest returned a manifest", name)
+		}
+		wantInvalidAPK(t, name+": Manifest", err, "upload.apk: AndroidManifest.xml: ")
+		// The failure is kept: a second call returns an equal error.
+		_, _, again := apk.Manifest()
+		if again == nil || err == nil || again.Error() != err.Error() {
+			t.Errorf("%s: second Manifest error = %v, first = %v", name, again, err)
+		}
+		pkg, ok, err := apk.Package()
+		if ok || pkg != "" {
+			t.Errorf("%s: Package = %q, %v", name, pkg, ok)
+		}
+		wantInvalidAPK(t, name+": Package", err, "upload.apk: AndroidManifest.xml: ")
+		// The APK has no resource table, and that is still not an error.
+		if rt, err := apk.Resources(); rt != nil || err != nil {
+			t.Errorf("%s: Resources = %v, %v", name, rt, err)
+		}
+	}
+
+	// app.apk, a fixture, holds a few bytes of text as its manifest. The
+	// message starts with the path.
+	_, _, err := mustAPK(t, "app.apk").Manifest()
+	wantInvalidAPK(t, "app.apk", err, data("app.apk")+": AndroidManifest.xml: ")
+
+	// The same file name in a folder is another entry: no manifest.
+	nested := mustAPKBytes(t, "", zipEntry{name: "assets/AndroidManifest.xml", data: notACompiledFile})
+	if _, ok, err := nested.Manifest(); ok || err != nil {
+		t.Errorf("a manifest in a folder: Manifest = _, %v, %v", ok, err)
+	}
+}
+
+func TestAResourceTableThatCannotBeDecodedIsAnError(t *testing.T) {
+	manifest, ok := mustAPK(t, "sample.apk").Read("AndroidManifest.xml")
+	if !ok {
+		t.Fatal("sample.apk has no manifest")
+	}
+	for name, entry := range map[string]zipEntry{
+		"not a table":         {name: "resources.arsc", data: notACompiledFile},
+		"binary XML":          {name: "resources.arsc", data: manifest},
+		"cannot be extracted": {name: "resources.arsc", data: notACompiledFile, cannotExtract: true},
+	} {
+		apk := mustAPKBytes(t, "", zipEntry{name: "AndroidManifest.xml", data: manifest}, entry)
+		rt, err := apk.Resources()
+		if rt != nil {
+			t.Errorf("%s: Resources returned a table", name)
+		}
+		wantInvalidAPK(t, name+": Resources", err, "<apk>: resources.arsc: ")
+		_, again := apk.Resources()
+		if again == nil || err == nil || again.Error() != err.Error() {
+			t.Errorf("%s: second Resources error = %v, first = %v", name, again, err)
+		}
+		// Apk.ResolveString goes through the table, so it fails the same way.
+		value, ok, err := apk.ResolveString(0x7f010000)
+		if ok || value != "" {
+			t.Errorf("%s: ResolveString = %q, %v", name, value, ok)
+		}
+		wantInvalidAPK(t, name+": ResolveString", err, "<apk>: resources.arsc: ")
+		// The manifest does not need the table: it is still read.
+		if m := mustManifest(t, apk); m.Package != "com.example.dexpp" {
+			t.Errorf("%s: package = %q", name, m.Package)
+		}
+		if pkg, ok, err := apk.Package(); err != nil || !ok || pkg != "com.example.dexpp" {
+			t.Errorf("%s: Package = %q, %v, %v", name, pkg, ok, err)
+		}
 	}
 }
 
@@ -647,10 +787,10 @@ func TestOpenAPKBytesMatchesOpenAPK(t *testing.T) {
 	if !ok || !bytes.Equal(dex, want) {
 		t.Errorf("Read(classes.dex) = %d bytes, %v; want %d bytes", len(dex), ok, len(want))
 	}
-	if pkg, ok := apk.Package(); !ok || pkg != "com.example.dexpp" {
-		t.Errorf("Package = %q, %v", pkg, ok)
+	if pkg, ok, err := apk.Package(); err != nil || !ok || pkg != "com.example.dexpp" {
+		t.Errorf("Package = %q, %v, %v", pkg, ok, err)
 	}
-	if name, ok := apk.Resources().ResolveString(0x7f010000); !ok || name != "Dexpp Sample" {
+	if name, ok := mustResources(t, apk).ResolveString(0x7f010000); !ok || name != "Dexpp Sample" {
 		t.Errorf("ResolveString = %q, %v", name, ok)
 	}
 	s := apk.Signing()

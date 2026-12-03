@@ -30,7 +30,11 @@ func run(path string) error {
 	}
 	defer apk.Close()
 
-	if m, ok := apk.Manifest(); ok {
+	m, ok, err := apk.Manifest()
+	if err != nil {
+		return err
+	}
+	if ok {
 		fmt.Println("package:", m.Package)
 		fmt.Println("components:")
 		for _, c := range m.Components {

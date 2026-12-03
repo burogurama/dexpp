@@ -30,7 +30,7 @@ func ExampleOpenAPK() {
 		case err != nil:
 			log.Fatal(err)
 		default:
-			name, _ := apk.Package()
+			name, _, _ := apk.Package()
 			fmt.Println(name)
 			apk.Close()
 		}

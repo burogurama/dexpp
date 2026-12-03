@@ -117,8 +117,9 @@ const (
 	CodeCannotRead ErrorCode = C.DEXPP_ERROR_CANNOT_READ
 	// CodeCannotWrite: the file cannot be created or written.
 	CodeCannotWrite ErrorCode = C.DEXPP_ERROR_CANNOT_WRITE
-	// CodeInvalidAPK: the file is not a ZIP archive, or the APK has no
-	// classes.dex.
+	// CodeInvalidAPK: the file is not a ZIP archive, the APK has no
+	// classes.dex, or its manifest or resource table is there but cannot be
+	// decoded.
 	CodeInvalidAPK ErrorCode = C.DEXPP_ERROR_INVALID_APK
 	// CodeInvalidDex: a DEX file cannot be parsed.
 	CodeInvalidDex ErrorCode = C.DEXPP_ERROR_INVALID_DEX

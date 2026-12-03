@@ -47,7 +47,8 @@ class Error(ValueError):
 
 
 class InvalidApkError(Error):
-    """The file is not a ZIP archive, or the APK has no classes.dex."""
+    """The file is not a ZIP archive, the APK has no classes.dex, or its
+    manifest or resource table is there but cannot be decoded."""
 
 
 class InvalidDexError(Error):
@@ -140,10 +141,11 @@ class VersionTooLowError(ModelError):
         raise_error("VersionTooLowError", error.message);
     case dex::ErrorCode::InvalidXml:
     case dex::ErrorCode::InvalidResources:
-        // The module never calls the binary XML or resource table parsers
-        // directly: Apk.manifest and Apk.resources are None when they fail.
-        // So these have no exception class of their own.
-        raise_error("Error", error.message);
+        // These reach Python only from Apk.manifest and Apk.resources, for
+        // an APK whose manifest or resource table is there but cannot be
+        // decoded.  That is a damaged APK, so they have no exception class
+        // of their own.
+        raise_error("InvalidApkError", error.message);
     }
     raise_error("Error", error.message); // a value outside the enum
 }

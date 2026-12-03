@@ -1,6 +1,8 @@
 #include "apk/apk.hpp"
 
+#include <algorithm>
 #include <mutex>
+#include <string_view>
 
 #include "apk/axml.hpp"
 #include "raw/file_io.hpp"
@@ -19,6 +21,10 @@ struct ApkImpl
 
     mutable std::once_flag manifest_flag;
     mutable std::optional<Manifest> manifest_cache;
+    /** Set, by the same call_once, when the archive has a manifest entry that
+     *  cannot be used.  Empty when the manifest decoded and when the archive
+     *  has no such entry. */
+    mutable std::optional<Error> manifest_error;
 
     /** One analysis per distinct ApkLoadOptions, in the order of first use.
      *  A program normally uses one setting, so a linear search is enough. */
@@ -32,6 +38,8 @@ struct ApkImpl
 
     mutable std::once_flag resources_flag;
     mutable std::optional<ResourceTable> resources_cache;
+    /** As manifest_error, for resources.arsc. */
+    mutable std::optional<Error> resources_error;
 
     mutable std::once_flag signing_flag;
     mutable SigningInfo signing_cache;
@@ -65,6 +73,33 @@ std::expected<std::shared_ptr<ApkImpl>, Error> make_impl(std::vector<uint8_t> by
             Error{ErrorCode::InvalidApk, impl->label + ": " + names.error().message});
     }
     return impl;
+}
+
+/** The bytes of the first archive entry named @p name, the one
+ *  raw::zip::read_entry(name) takes.  nullopt when the archive has no such
+ *  entry, which is not an error.  An entry that is there but cannot be
+ *  extracted (damaged, or a compression method the reader does not have) is
+ *  an InvalidApk error. */
+std::expected<std::optional<std::vector<uint8_t>>, Error> read_first_entry(const ApkImpl &impl,
+                                                                           std::string_view name)
+{
+    auto all = raw::zip::entries(impl.span());
+    if (!all.has_value()) {
+        // make_impl() checked the archive, so this cannot happen.  Report it
+        // anyway rather than say the entry is missing.
+        return std::unexpected(
+            Error{ErrorCode::InvalidApk, impl.label + ": " + all.error().message});
+    }
+    auto it = std::find_if(all->begin(), all->end(),
+                           [&](const raw::zip::Entry &entry) { return entry.name == name; });
+    if (it == all->end())
+        return std::nullopt;
+    auto data = raw::zip::read_entry(impl.span(), *it);
+    if (!data.has_value()) {
+        return std::unexpected(Error{ErrorCode::InvalidApk, impl.label + ": " + std::string(name) +
+                                                                ": " + data.error().message});
+    }
+    return std::move(*data);
 }
 
 } // namespace
@@ -108,17 +143,34 @@ std::optional<std::vector<uint8_t>> Apk::read(std::string_view name) const
 const Manifest *Apk::manifest() const
 {
     std::call_once(impl_->manifest_flag, [this] {
-        auto data = raw::zip::read_entry(impl_->span(), "AndroidManifest.xml");
-        if (!data.has_value())
+        constexpr std::string_view kName = "AndroidManifest.xml";
+        auto data = read_first_entry(*impl_, kName);
+        if (!data.has_value()) {
+            impl_->manifest_error = std::move(data.error());
             return;
-        auto doc = axml::parse(std::span<const uint8_t>(*data));
-        if (!doc.has_value())
+        }
+        if (!data->has_value())
+            return; // no manifest: nothing to return, and no error
+        auto doc = axml::parse(std::span<const uint8_t>(**data));
+        if (!doc.has_value()) {
+            impl_->manifest_error =
+                Error{ErrorCode::InvalidXml,
+                      impl_->label + ": " + std::string(kName) + ": " + doc.error().message};
             return;
+        }
         // Boolean and integer attributes may be resource references; the
         // resource table resolves them (resources() has its own once_flag).
+        // A table that cannot be decoded resolves nothing: the manifest is
+        // still returned, and resources_error() tells about the table.
         impl_->manifest_cache.emplace(std::move(*doc), resources());
     });
     return impl_->manifest_cache.has_value() ? &*impl_->manifest_cache : nullptr;
+}
+
+std::optional<Error> Apk::manifest_error() const
+{
+    manifest(); // decodes the manifest once, and sets the error with it
+    return impl_->manifest_error;
 }
 
 std::expected<AnalysisContext, Error> Apk::analysis(const ApkLoadOptions &options) const
@@ -139,15 +191,30 @@ std::expected<AnalysisContext, Error> Apk::analysis(const ApkLoadOptions &option
 const ResourceTable *Apk::resources() const
 {
     std::call_once(impl_->resources_flag, [this] {
-        auto data = raw::zip::read_entry(impl_->span(), "resources.arsc");
-        if (!data.has_value())
+        constexpr std::string_view kName = "resources.arsc";
+        auto data = read_first_entry(*impl_, kName);
+        if (!data.has_value()) {
+            impl_->resources_error = std::move(data.error());
             return;
-        auto table = ResourceTable::parse(std::span<const uint8_t>(*data));
-        if (!table.has_value())
+        }
+        if (!data->has_value())
+            return; // no resource table: nothing to return, and no error
+        auto table = ResourceTable::parse(std::span<const uint8_t>(**data));
+        if (!table.has_value()) {
+            impl_->resources_error =
+                Error{ErrorCode::InvalidResources,
+                      impl_->label + ": " + std::string(kName) + ": " + table.error().message};
             return;
+        }
         impl_->resources_cache.emplace(std::move(*table));
     });
     return impl_->resources_cache.has_value() ? &*impl_->resources_cache : nullptr;
+}
+
+std::optional<Error> Apk::resources_error() const
+{
+    resources(); // decodes the table once, and sets the error with it
+    return impl_->resources_error;
 }
 
 std::optional<std::string_view> Apk::resolve_string(uint32_t reference_id) const

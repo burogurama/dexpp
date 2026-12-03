@@ -17,6 +17,12 @@
  *   NULL. So the caller can always pass the result to dexpp_error_free(),
  *   which accepts NULL. `err` may be NULL when the caller does not want the
  *   details.
+ * - **Nothing to return is not an error.** Some functions with an `err`
+ *   argument also return NULL or 0 when there is nothing to return: an APK
+ *   without a manifest, a resource id the table does not have. They then set
+ *   `*err` to NULL. So after a NULL or 0 result, `*err` tells the two cases
+ *   apart: NULL means there is nothing, an error object means the call
+ *   failed.
  * - **Handles** (DexppContext, DexppApk, DexppClass, DexppClassRef,
  *   DexppMethod, DexppField, DexppCallGraph, DexppClassHierarchy, DexppXrefs)
  *   are opaque pointers. Free each one with its `_free` function. Every
@@ -78,7 +84,7 @@ typedef enum DexppErrorCode {
     DEXPP_ERROR_FILE_NOT_FOUND = 1,  /**< The path does not exist. */
     DEXPP_ERROR_CANNOT_READ = 2,     /**< The path exists but cannot be read (a directory). */
     DEXPP_ERROR_CANNOT_WRITE = 3,    /**< The file cannot be created or written. */
-    DEXPP_ERROR_INVALID_APK = 4,     /**< Not a ZIP archive, or an APK with no classes.dex. */
+    DEXPP_ERROR_INVALID_APK = 4,     /**< Not a ZIP archive, no classes.dex, or a damaged entry. */
     DEXPP_ERROR_INVALID_DEX = 5,     /**< A DEX file cannot be parsed. */
     DEXPP_ERROR_UNSUPPORTED_DEX = 6, /**< A DEX format the model does not read (version 41). */
     DEXPP_ERROR_INVALID_MODEL = 7,   /**< A model breaks rules of the format; see the problems. */
@@ -1514,44 +1520,80 @@ DEXPP_C_API char **dexpp_apk_entries(const DexppApk *apk, size_t *count);
 DEXPP_C_API int dexpp_apk_read(const DexppApk *apk, const char *name, uint8_t **out,
                                size_t *length);
 
-/** The manifest's package name, or NULL when there is no decodable
- *  manifest. */
-DEXPP_C_API char *dexpp_apk_package(const DexppApk *apk);
+/** The manifest's package name (free with dexpp_string_free()). Returns
+ *  NULL, with no error, when the APK has no AndroidManifest.xml. Errors:
+ *  INVALID_APK when the APK has a manifest that cannot be decoded (see
+ *  dexpp_apk_manifest()). */
+DEXPP_C_API char *dexpp_apk_package(const DexppApk *apk, DexppError **err);
 
-/** Fill @p out with the decoded manifest. Returns 0 when the APK has no
- *  manifest or it cannot be decoded (then @p out is untouched). */
-DEXPP_C_API int dexpp_apk_manifest(const DexppApk *apk, DexppManifest *out);
+/** Fill @p out with the decoded manifest and return 1 (release with
+ *  dexpp_manifest_clear()).
+ *
+ *  Returns 0 and leaves @p out untouched in two cases, which @p err tells
+ *  apart:
+ *  - The APK has no AndroidManifest.xml. That is not an error: `*err` is
+ *    NULL.
+ *  - The APK has one, but it cannot be used: the entry cannot be extracted
+ *    (a damaged entry, a compression method dexpp does not read), or it is
+ *    not a binary XML document. `*err` is an INVALID_APK error whose message
+ *    starts with the path or label of the APK.
+ *
+ *  The manifest is decoded once and kept, and so is the error. An attribute
+ *  written as a resource reference is resolved through the resource table;
+ *  when the table cannot be decoded, the manifest is still returned and
+ *  such a value is unknown. Errors: INVALID_APK. */
+DEXPP_C_API int dexpp_apk_manifest(const DexppApk *apk, DexppManifest *out, DexppError **err);
 
 /** Free everything a DexppManifest owns. */
 DEXPP_C_API void dexpp_manifest_clear(DexppManifest *manifest);
 
-/** 1 when the APK has a decodable resources.arsc table. */
-DEXPP_C_API int dexpp_apk_has_resources(const DexppApk *apk);
+/** 1 when the APK has a resources.arsc table that decodes.
+ *
+ *  Returns 0 in two cases, which @p err tells apart:
+ *  - The APK has no resources.arsc. That is not an error: `*err` is NULL.
+ *  - The APK has one, but it cannot be used: the entry cannot be extracted
+ *    (a damaged entry, a compression method dexpp does not read), or it is
+ *    not a resource table. `*err` is an INVALID_APK error whose message
+ *    starts with the path or label of the APK.
+ *
+ *  The table is decoded once and kept, and so is the error. Every function
+ *  below that reads the table reports a table that cannot be decoded in the
+ *  same way: it returns its "nothing" value and sets the same INVALID_APK
+ *  error. An APK without a table gives the "nothing" value and no error.
+ *  Errors: INVALID_APK. */
+DEXPP_C_API int dexpp_apk_has_resources(const DexppApk *apk, DexppError **err);
 
-/** 1 when the APK has no resource table, or the table has no entries. */
-DEXPP_C_API int dexpp_apk_resources_empty(const DexppApk *apk);
+/** 1 when the APK has no resource table, or the table has no entries. It
+ *  also returns 1, with the error, when the table cannot be decoded: there
+ *  are no entries to read then. Errors: INVALID_APK. */
+DEXPP_C_API int dexpp_apk_resources_empty(const DexppApk *apk, DexppError **err);
 
 /** Fill @p out with the name of resource @p id (release with
- *  dexpp_resource_name_clear()). Returns 0 when there is no such id. */
-DEXPP_C_API int dexpp_apk_resource_name(const DexppApk *apk, uint32_t id, DexppResourceName *out);
+ *  dexpp_resource_name_clear()). Returns 0 when there is no resource table
+ *  or no such id. Errors: INVALID_APK (see dexpp_apk_has_resources()). */
+DEXPP_C_API int dexpp_apk_resource_name(const DexppApk *apk, uint32_t id, DexppResourceName *out,
+                                        DexppError **err);
 
 /** Free the strings of a DexppResourceName. */
 DEXPP_C_API void dexpp_resource_name_clear(DexppResourceName *name);
 
 /** The value of string resource @p id: returns 1 and fills @p out (release
- *  with dexpp_text_clear()); returns 0 when the id is missing or its value
- *  is not a string. A resource that refers to another resource is followed
- *  to the end. */
-DEXPP_C_API int dexpp_apk_resolve_string(const DexppApk *apk, uint32_t id, DexppText *out);
+ *  with dexpp_text_clear()); returns 0 when there is no resource table, the
+ *  id is missing or its value is not a string. A resource that refers to
+ *  another resource is followed to the end. Errors: INVALID_APK (see
+ *  dexpp_apk_has_resources()). */
+DEXPP_C_API int dexpp_apk_resolve_string(const DexppApk *apk, uint32_t id, DexppText *out,
+                                         DexppError **err);
 
 /** Every value of resource @p id, one for each configuration the table gives
  *  it, in table order. Returns an array of @p count values (free with
  *  dexpp_resource_value_array_free()); NULL with @p count 0 when there is no
  *  resource table or no such id. A complex entry (a style, an array, a
  *  plural) has no single value and is left out. A value that refers to
- *  another resource is returned as it is. */
+ *  another resource is returned as it is. Errors: INVALID_APK (see
+ *  dexpp_apk_has_resources()). */
 DEXPP_C_API DexppResourceValue *dexpp_apk_resource_values(const DexppApk *apk, uint32_t id,
-                                                          size_t *count);
+                                                          size_t *count, DexppError **err);
 
 /** Free an array of DexppResourceValue and the strings in it. Accepts NULL. */
 DEXPP_C_API void dexpp_resource_value_array_free(DexppResourceValue *values, size_t count);
@@ -1562,20 +1604,24 @@ DEXPP_C_API void dexpp_resource_value_array_free(DexppResourceValue *values, siz
  *  @p out to 1 or 0; returns 0 when there is no resource table, the id is
  *  missing, or its value is null or an empty string. A resource that refers
  *  to another resource is followed to the end, in the default
- *  configuration. */
-DEXPP_C_API int dexpp_apk_resolve_bool(const DexppApk *apk, uint32_t id, int *out);
+ *  configuration. Errors: INVALID_APK (see dexpp_apk_has_resources()). */
+DEXPP_C_API int dexpp_apk_resolve_bool(const DexppApk *apk, uint32_t id, int *out,
+                                       DexppError **err);
 
 /** The value of resource @p id as an integer: an integer resource, or any
  *  other integer-typed value, read as its signed 32-bit data. Returns 1 and
  *  sets @p out; returns 0 when there is no resource table, the id is
  *  missing, or its value is of another type. A resource that refers to
- *  another resource is followed to the end. */
-DEXPP_C_API int dexpp_apk_resolve_int(const DexppApk *apk, uint32_t id, int64_t *out);
+ *  another resource is followed to the end. Errors: INVALID_APK (see
+ *  dexpp_apk_has_resources()). */
+DEXPP_C_API int dexpp_apk_resolve_int(const DexppApk *apk, uint32_t id, int64_t *out,
+                                      DexppError **err);
 
 /** The id of the resource with this type and entry name. Returns 1 and sets
- *  @p out, or 0 when there is none. */
+ *  @p out, or 0 when there is none. Errors: INVALID_APK (see
+ *  dexpp_apk_has_resources()). */
 DEXPP_C_API int dexpp_apk_resource_id(const DexppApk *apk, const char *type, const char *entry,
-                                      uint32_t *out);
+                                      uint32_t *out, DexppError **err);
 
 /** Fill @p out with the signature schemes and certificates (release with
  *  dexpp_signing_info_clear()). An unsigned APK gives all zeros. */

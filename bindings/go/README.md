@@ -48,7 +48,9 @@ apk, err := dexpp.OpenAPK("app.apk")
 if err != nil { /* ... */ }
 defer apk.Close()
 
-if m, ok := apk.Manifest(); ok {
+m, ok, err := apk.Manifest()      // ok is false when the APK has no manifest
+if err != nil { /* the manifest cannot be decoded */ }
+if ok {
     fmt.Println(m.Package)
     for _, c := range m.Components {
         fmt.Println(c.Kind, c.Name, "reachable:", c.IsReachable)

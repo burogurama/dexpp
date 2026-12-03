@@ -100,8 +100,8 @@ return a single `std::expected`. The error has three fields:
 | `InvalidModel` | The model breaks rules of the format; `problems` lists them. |
 | `PoolOverflow` | Part of the file to write would be bigger than the format allows. |
 | `VersionTooLow` | The model uses a feature its DEX version does not have. |
-| `InvalidXml` | `dex::axml::parse` got something that is not binary XML. |
-| `InvalidResources` | `dex::apk::ResourceTable::parse` got something that is not a resource table. |
+| `InvalidXml` | Not binary XML: from `dex::axml::parse`, and from `Apk::manifest_error()` for an APK's manifest. |
+| `InvalidResources` | Not a resource table: from `dex::apk::ResourceTable::parse`, and from `Apk::resources_error()` for an APK's table. |
 
 The names match the Python exceptions (`InvalidDex` is
 `dexpp.InvalidDexError`) and the C error codes (`DEXPP_ERROR_INVALID_DEX`).
@@ -110,6 +110,43 @@ pointer or an empty list.
 
 The examples write every type in full, so you can see what each call returns.
 In your own code `auto` works as well.
+
+## A manifest or a table that cannot be decoded
+
+`Apk::manifest()` returns a null pointer in two cases: the APK has no
+`AndroidManifest.xml`, or it has one that cannot be decoded.
+`Apk::manifest_error()` tells them apart. It returns a
+`std::optional<dex::Error>`:
+
+| `manifest()` | `manifest_error()` | Meaning |
+| ------------ | ------------------ | ------- |
+| a pointer | `std::nullopt` | The decoded manifest. |
+| null | `std::nullopt` | The APK has no manifest. This is not an error. |
+| null | an `Error` | The APK has a manifest, but it cannot be used. |
+
+The code of the error is `InvalidApk` when the entry cannot be extracted from
+the archive (its data is damaged, or it uses a compression method dexpp does
+not read), and `InvalidXml` when the entry is not a binary XML document. The
+message starts with the path given to `open`, or with the label given to
+`from_buffer`.
+
+```cpp
+--8<-- "cpp/analysis.cpp:damaged"
+```
+
+`Apk::resources()` and `Apk::resources_error()` work the same way for
+`resources.arsc`. The codes are `InvalidApk` and `InvalidResources`.
+
+- Both errors are computed once, together with the object, and kept.
+- `manifest_error()` and `resources_error()` are independent. When only the
+  resource table cannot be decoded, `manifest()` still returns the manifest,
+  and its attributes that are written as resource references have an unknown
+  value.
+- `Apk::resolve_string` returns `std::nullopt` when the table cannot be
+  decoded. Check `resources_error()` to tell this from an id that is not a
+  string.
+- The Python, Go and Java bindings turn such an error into
+  `dexpp.InvalidApkError`, `dexpp.ErrInvalidAPK` and `InvalidApkException`.
 
 ## Open an APK from memory
 

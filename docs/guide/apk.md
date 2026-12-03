@@ -15,14 +15,20 @@ The examples come in Python, Go and Java. Pick your language in the tabs.
 Opening fails when the path does not exist, when it exists but cannot be read
 (a directory, for example), or when the file is not a ZIP archive. Getting the
 code fails when the APK has no `classes.dex`, or when one of its DEX files
-cannot be parsed.
+cannot be parsed. Reading the manifest or the resource table fails when the
+APK has one that cannot be decoded.
 
 | Failure | Python raises | Go returns | Java throws |
 | ------- | ------------- | ---------- | ----------- |
 | the path does not exist | `FileNotFoundError` | `dexpp.ErrFileNotFound` | `NoSuchFileException` |
 | the path cannot be read | `OSError` | `dexpp.ErrCannotRead` | `FileSystemException` |
 | not a ZIP archive, or no `classes.dex` | `dexpp.InvalidApkError` | `dexpp.ErrInvalidAPK` | `InvalidApkException` |
+| the manifest or the resource table is in the APK but cannot be decoded | `dexpp.InvalidApkError` | `dexpp.ErrInvalidAPK` | `InvalidApkException` |
 | a DEX file cannot be parsed | `dexpp.InvalidDexError` | `dexpp.ErrInvalidDex` | `InvalidDexException` |
+
+An APK that has no manifest, or no resource table, is not a failure: there is
+simply no value. See
+[A manifest or a table that cannot be decoded](#a-manifest-or-a-table-that-cannot-be-decoded).
 
 In Go, compare an error with these values through `errors.Is`. See
 [Errors in Go](../c-go.md#errors-in-go) and [Errors](../java.md#errors) on the
@@ -71,12 +77,55 @@ everywhere in a program.
 
 ## The manifest
 
-The manifest is the decoded `AndroidManifest.xml`. An APK may have no manifest,
-or one that cannot be decoded. Then there is no manifest: Python gives `None`,
-Go gives `false` as the second result of `Manifest()`, and Java gives an empty
-`Optional`. The examples check this before they use the manifest.
+The manifest is the decoded `AndroidManifest.xml`. An APK may have no
+manifest. Then there is no value: Python gives `None`, Go gives `false` as
+the second result of `Manifest()`, and Java gives an empty `Optional`. The
+examples check this before they use the manifest.
 
 <!-- example: apk_metadata.manifest -->
+
+### A manifest or a table that cannot be decoded
+
+An APK can also hold an `AndroidManifest.xml` that dexpp cannot use. This is
+not the same as having no manifest, and dexpp reports it as an error. There
+are two ways this happens:
+
+- The entry cannot be extracted from the archive. Its data is damaged, or it
+  uses a compression method dexpp does not read (dexpp reads stored and
+  deflated entries).
+- The entry is extracted, but it is not a binary XML document, or it is too
+  damaged to read.
+
+The resource table (`resources.arsc`) follows the same rule.
+
+| The APK has | Python | Go | Java |
+| ----------- | ------ | -- | ---- |
+| no manifest | `apk.manifest` is `None` | `Manifest()` returns `false` and a `nil` error | `manifest()` is an empty `Optional` |
+| a manifest that cannot be decoded | `apk.manifest` raises `dexpp.InvalidApkError` | `Manifest()` returns `dexpp.ErrInvalidAPK` | `manifest()` throws `InvalidApkException` |
+| no resource table | `apk.resources` is `None` | `Resources()` returns `nil` and a `nil` error | `resources()` is an empty `Optional` |
+| a resource table that cannot be decoded | `apk.resources` raises `dexpp.InvalidApkError` | `Resources()` returns `dexpp.ErrInvalidAPK` | `resources()` throws `InvalidApkException` |
+
+In this example, `app.apk` is a test file. It holds a few bytes of plain text
+under the name `AndroidManifest.xml`, and it has no `resources.arsc`.
+
+<!-- example: apk_metadata.damaged -->
+
+- The message starts with the path of the APK, or with the label when the APK
+  was opened from memory. Then it names the entry, and says what is wrong.
+- The manifest and the table are each decoded once, on the first read, and
+  kept. A failure is kept too: every later read reports the same error.
+- When an archive lists the same name more than once, the first entry is the
+  one that counts.
+- The two are independent. When only the resource table cannot be decoded,
+  the manifest is still returned. Its attributes that are written as resource
+  references then have an unknown value (see
+  [Values given by a resource reference](#values-given-by-a-resource-reference)).
+- The shortcuts follow the same rule. The package name of the APK (Go:
+  `Package()`, Java: `packageName()`) fails when the manifest cannot be
+  decoded, and the APK's `resolve_string(id)` fails when the resource table
+  cannot be decoded.
+- The code does not need the manifest: `analysis()` works on an APK whose
+  manifest or resource table cannot be decoded.
 
 Some attributes may be left out of a manifest, such as the version code, the
 minimum SDK or `debuggable`. When one is not set, its value is absent: `None`
@@ -417,10 +466,12 @@ permission does not count as a guard: a component it protects stays reachable.
 
 ## Resources
 
-The resource table is the decoded `resources.arsc`. An APK may have none, or
-one that cannot be decoded: then Python gives `None`, Go gives `nil` and Java
-gives an empty `Optional`. The table resolves resource ids to names and to
-string, boolean and integer values.
+The resource table is the decoded `resources.arsc`. An APK may have none:
+then Python gives `None`, Go gives `nil` and Java gives an empty `Optional`.
+A table that is in the APK but cannot be decoded is an error instead (see
+[A manifest or a table that cannot be decoded](#a-manifest-or-a-table-that-cannot-be-decoded)).
+The table resolves resource ids to names and to string, boolean and integer
+values.
 
 <!-- example: apk_metadata.resources -->
 
@@ -436,7 +487,9 @@ string, boolean and integer values.
 - Each lookup has no result when the id is missing or its value has another
   type, such as a string where an integer is asked for.
 - The APK's own `resolve_string(id)` (Go: `ResolveString`, Java:
-  `resolveString`) is a shortcut for the same string lookup.
+  `resolveString`) is a shortcut for the same string lookup. It has no result
+  when the APK has no resource table, and it fails when the table cannot be
+  decoded. In Go it returns an `error` as its third result for that.
 - Like Android, the boolean and the integer lookups accept any integer-typed
   value: a boolean read as an integer gives its raw data (aapt2 writes `true`
   as -1), and an integer read as a boolean is true when it is not 0. The

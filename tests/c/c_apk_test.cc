@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../raw/test_utils.hpp"
+#include "../raw/zip_builder.hpp"
 #include "c_test_util.hpp"
 #include "dexpp.h"
 
@@ -43,6 +44,48 @@ std::vector<std::string> class_descriptors(const DexppContext *ctx)
         out.push_back(c_test::take(dexpp_class_descriptor(classes[i])));
     dexpp_class_array_free(classes, count);
     return out;
+}
+
+/** An APK handle over an archive built in memory, labelled "test.apk". */
+DexppApk *open_zip(const std::vector<ZipEntrySpec> &entries)
+{
+    const std::vector<uint8_t> zip = build_zip(entries);
+    DexppError *err = nullptr;
+    DexppApk *apk = dexpp_apk_open_buffer(zip.data(), zip.size(), "test.apk", &err);
+    EXPECT_NE(apk, nullptr) << message(err);
+    dexpp_error_free(err);
+    return apk;
+}
+
+/** Bytes that are neither binary XML nor a resource table. */
+std::vector<uint8_t> text_bytes()
+{
+    const std::string text = "this is plain text, not a compiled Android file";
+    return std::vector<uint8_t>(text.begin(), text.end());
+}
+
+/** An entry that says it is deflated but holds no DEFLATE stream. */
+ZipEntrySpec damaged_entry(std::string name)
+{
+    return {std::move(name), 8, std::vector<uint8_t>(32, 0xFF), 100};
+}
+
+/** A pointer that is not NULL and is never read: a call must replace it. */
+DexppError *stale_error()
+{
+    static int target = 0;
+    return reinterpret_cast<DexppError *>(&target);
+}
+
+/** Checks that @p err is an INVALID_APK error whose message starts with
+ *  "test.apk: " and the entry name, then frees it. */
+void expect_invalid_apk(DexppError *err, const std::string &entry)
+{
+    ASSERT_NE(err, nullptr);
+    EXPECT_EQ(dexpp_error_code(err), DEXPP_ERROR_INVALID_APK);
+    EXPECT_EQ(message(err).rfind("test.apk: " + entry + ": ", 0), 0u) << message(err);
+    EXPECT_EQ(dexpp_error_problem_count(err), 0u);
+    dexpp_error_free(err);
 }
 
 /** The bytes of entry @p name of @p apk, or an empty vector. */
@@ -80,9 +123,9 @@ TEST(CApiApk, OpenBufferMatchesOpen)
               list([&](size_t *n) { return dexpp_apk_entries(from_file, n); }));
     EXPECT_EQ(entry_bytes(apk, "classes.dex"), entry_bytes(from_file, "classes.dex"));
     EXPECT_FALSE(entry_bytes(apk, "classes.dex").empty());
-    EXPECT_EQ(c_test::take(dexpp_apk_package(apk)), "com.example.dexpp");
+    EXPECT_EQ(c_test::take(dexpp_apk_package(apk, nullptr)), "com.example.dexpp");
     DexppText text{};
-    ASSERT_EQ(dexpp_apk_resolve_string(apk, 0x7f010000, &text), 1);
+    ASSERT_EQ(dexpp_apk_resolve_string(apk, 0x7f010000, &text, nullptr), 1);
     EXPECT_EQ(str(text), "Dexpp Sample");
     dexpp_text_clear(&text);
 
@@ -175,10 +218,10 @@ TEST(CApiApk, ReadsTheWholeManifest)
 {
     DexppApk *apk = open_apk("tests/data/sample.apk");
     ASSERT_NE(apk, nullptr);
-    EXPECT_EQ(take(dexpp_apk_package(apk)), "com.example.dexpp");
+    EXPECT_EQ(take(dexpp_apk_package(apk, nullptr)), "com.example.dexpp");
 
     DexppManifest m{};
-    ASSERT_EQ(dexpp_apk_manifest(apk, &m), 1);
+    ASSERT_EQ(dexpp_apk_manifest(apk, &m, nullptr), 1);
     EXPECT_STREQ(m.package, "com.example.dexpp");
     EXPECT_EQ(m.has_version_code, 1);
     EXPECT_EQ(m.version_code, 7);
@@ -225,7 +268,7 @@ TEST(CApiApk, SeparatesExportedFromReachable)
     ASSERT_NE(apk, nullptr);
 
     DexppManifest m{};
-    ASSERT_EQ(dexpp_apk_manifest(apk, &m), 1);
+    ASSERT_EQ(dexpp_apk_manifest(apk, &m, nullptr), 1);
     std::map<std::string, int> levels;
     for (size_t i = 0; i < m.declared_permission_count; ++i)
         if (m.declared_permissions[i].has_protection_level == 1)
@@ -291,7 +334,7 @@ TEST(CApiApk, AliasesPathPermissionsAndExportDefaults)
     DexppApk *apk = open_apk("tests/data/reachable.apk");
     ASSERT_NE(apk, nullptr);
     DexppManifest m{};
-    ASSERT_EQ(dexpp_apk_manifest(apk, &m), 1);
+    ASSERT_EQ(dexpp_apk_manifest(apk, &m, nullptr), 1);
     std::map<std::string, const DexppComponent *> by_name;
     for (size_t i = 0; i < m.component_count; ++i)
         by_name[m.components[i].name] = &m.components[i];
@@ -349,20 +392,53 @@ TEST(CApiApk, AliasesPathPermissionsAndExportDefaults)
 
 TEST(CApiApk, AnApkWithoutAManifestOrResources)
 {
-    DexppApk *apk = open_apk("tests/data/app.apk");
+    // multidex.apk holds DEX files only.  Nothing to return is not an error:
+    // every call gives its "nothing" value and sets the error to NULL.
+    DexppApk *apk = open_apk("tests/data/multidex.apk");
     ASSERT_NE(apk, nullptr);
-    EXPECT_EQ(dexpp_apk_package(apk), nullptr);
+    DexppError *err = stale_error();
+    EXPECT_EQ(dexpp_apk_package(apk, &err), nullptr);
+    EXPECT_EQ(err, nullptr);
     DexppManifest m{};
-    EXPECT_EQ(dexpp_apk_manifest(apk, &m), 0);
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_manifest(apk, &m, &err), 0);
+    EXPECT_EQ(err, nullptr);
     EXPECT_EQ(m.package, nullptr);
-    EXPECT_EQ(dexpp_apk_has_resources(apk), 0);
-    EXPECT_EQ(dexpp_apk_resources_empty(apk), 1);
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_has_resources(apk, &err), 0);
+    EXPECT_EQ(err, nullptr);
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_resources_empty(apk, &err), 1);
+    EXPECT_EQ(err, nullptr);
     DexppText t{};
-    EXPECT_EQ(dexpp_apk_resolve_string(apk, 0x7f010000, &t), 0);
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_resolve_string(apk, 0x7f010000, &t, &err), 0);
+    EXPECT_EQ(err, nullptr);
     uint32_t id = 0;
-    EXPECT_EQ(dexpp_apk_resource_id(apk, "string", "app_name", &id), 0);
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_resource_id(apk, "string", "app_name", &id, &err), 0);
+    EXPECT_EQ(err, nullptr);
     DexppResourceName name{};
-    EXPECT_EQ(dexpp_apk_resource_name(apk, 0x7f010000, &name), 0);
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_resource_name(apk, 0x7f010000, &name, &err), 0);
+    EXPECT_EQ(err, nullptr);
+    size_t count = 99;
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_resource_values(apk, 0x7f010000, &count, &err), nullptr);
+    EXPECT_EQ(err, nullptr);
+    EXPECT_EQ(count, 0u);
+    int b = 0;
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_resolve_bool(apk, 0x7f010000, &b, &err), 0);
+    EXPECT_EQ(err, nullptr);
+    int64_t n = 0;
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_resolve_int(apk, 0x7f010000, &n, &err), 0);
+    EXPECT_EQ(err, nullptr);
+    // The caller may also not ask for the error.
+    EXPECT_EQ(dexpp_apk_package(apk, nullptr), nullptr);
+    EXPECT_EQ(dexpp_apk_manifest(apk, &m, nullptr), 0);
+    EXPECT_EQ(dexpp_apk_has_resources(apk, nullptr), 0);
 
     DexppContext *ctx = dexpp_apk_analysis(apk, 0, nullptr);
     ASSERT_NE(ctx, nullptr);
@@ -373,29 +449,194 @@ TEST(CApiApk, AnApkWithoutAManifestOrResources)
     dexpp_context_free(ctx);
 }
 
+TEST(CApiApk, AManifestThatCannotBeDecodedIsAnError)
+{
+    // The entry is there, but it is text (not binary XML), or its data
+    // cannot be extracted.  Both are INVALID_APK, unlike a missing manifest.
+    for (const ZipEntrySpec &entry : {stored_entry("AndroidManifest.xml", text_bytes()),
+                                      damaged_entry("AndroidManifest.xml")}) {
+        SCOPED_TRACE(entry.method);
+        DexppApk *apk = open_zip({entry});
+        ASSERT_NE(apk, nullptr);
+
+        DexppError *err = nullptr;
+        DexppManifest m{};
+        EXPECT_EQ(dexpp_apk_manifest(apk, &m, &err), 0);
+        EXPECT_EQ(m.package, nullptr); // untouched
+        expect_invalid_apk(err, "AndroidManifest.xml");
+
+        err = nullptr;
+        EXPECT_EQ(dexpp_apk_package(apk, &err), nullptr);
+        expect_invalid_apk(err, "AndroidManifest.xml");
+
+        // The error is kept with the APK: a second call reports it again,
+        // as a new object.  A caller may also pass NULL.
+        err = nullptr;
+        EXPECT_EQ(dexpp_apk_manifest(apk, &m, &err), 0);
+        expect_invalid_apk(err, "AndroidManifest.xml");
+        EXPECT_EQ(dexpp_apk_manifest(apk, &m, nullptr), 0);
+        EXPECT_EQ(dexpp_apk_package(apk, nullptr), nullptr);
+
+        // The APK has no resources.arsc, and that is still not an error.
+        err = stale_error();
+        EXPECT_EQ(dexpp_apk_has_resources(apk, &err), 0);
+        EXPECT_EQ(err, nullptr);
+        dexpp_apk_free(apk);
+    }
+
+    // app.apk, a fixture, holds a few bytes of text as its manifest.  The
+    // message starts with the path.
+    DexppApk *app = open_apk("tests/data/app.apk");
+    ASSERT_NE(app, nullptr);
+    DexppError *err = nullptr;
+    DexppManifest m{};
+    EXPECT_EQ(dexpp_apk_manifest(app, &m, &err), 0);
+    ASSERT_NE(err, nullptr);
+    EXPECT_EQ(dexpp_error_code(err), DEXPP_ERROR_INVALID_APK);
+    EXPECT_EQ(message(err).rfind("tests/data/app.apk: AndroidManifest.xml: ", 0), 0u)
+        << message(err);
+    dexpp_error_free(err);
+    dexpp_apk_free(app);
+}
+
+TEST(CApiApk, AResourceTableThatCannotBeDecodedIsAnError)
+{
+    // A good manifest next to a table that is text, or that cannot be
+    // extracted.
+    DexppApk *sample = open_apk("tests/data/sample.apk");
+    ASSERT_NE(sample, nullptr);
+    const std::vector<uint8_t> manifest = entry_bytes(sample, "AndroidManifest.xml");
+    dexpp_apk_free(sample);
+    ASSERT_FALSE(manifest.empty());
+
+    for (const ZipEntrySpec &entry :
+         {stored_entry("resources.arsc", text_bytes()), damaged_entry("resources.arsc")}) {
+        SCOPED_TRACE(entry.method);
+        DexppApk *apk = open_zip({stored_entry("AndroidManifest.xml", manifest), entry});
+        ASSERT_NE(apk, nullptr);
+
+        DexppError *err = nullptr;
+        EXPECT_EQ(dexpp_apk_has_resources(apk, &err), 0);
+        expect_invalid_apk(err, "resources.arsc");
+
+        // Every function that reads the table gives its "nothing" value and
+        // the same error.
+        err = nullptr;
+        EXPECT_EQ(dexpp_apk_resources_empty(apk, &err), 1);
+        expect_invalid_apk(err, "resources.arsc");
+
+        DexppResourceName name{};
+        err = nullptr;
+        EXPECT_EQ(dexpp_apk_resource_name(apk, 0x7f010000, &name, &err), 0);
+        EXPECT_EQ(name.package, nullptr);
+        expect_invalid_apk(err, "resources.arsc");
+
+        DexppText text{};
+        err = nullptr;
+        EXPECT_EQ(dexpp_apk_resolve_string(apk, 0x7f010000, &text, &err), 0);
+        EXPECT_EQ(text.data, nullptr);
+        expect_invalid_apk(err, "resources.arsc");
+
+        size_t count = 99;
+        err = nullptr;
+        EXPECT_EQ(dexpp_apk_resource_values(apk, 0x7f010000, &count, &err), nullptr);
+        EXPECT_EQ(count, 0u);
+        expect_invalid_apk(err, "resources.arsc");
+
+        int b = 7;
+        err = nullptr;
+        EXPECT_EQ(dexpp_apk_resolve_bool(apk, 0x7f010000, &b, &err), 0);
+        EXPECT_EQ(b, 7);
+        expect_invalid_apk(err, "resources.arsc");
+
+        int64_t n = 7;
+        err = nullptr;
+        EXPECT_EQ(dexpp_apk_resolve_int(apk, 0x7f010000, &n, &err), 0);
+        EXPECT_EQ(n, 7);
+        expect_invalid_apk(err, "resources.arsc");
+
+        uint32_t id = 7;
+        err = nullptr;
+        EXPECT_EQ(dexpp_apk_resource_id(apk, "string", "app_name", &id, &err), 0);
+        EXPECT_EQ(id, 7u);
+        expect_invalid_apk(err, "resources.arsc");
+
+        // A caller may pass NULL for the error.
+        EXPECT_EQ(dexpp_apk_has_resources(apk, nullptr), 0);
+        EXPECT_EQ(dexpp_apk_resources_empty(apk, nullptr), 1);
+        EXPECT_EQ(dexpp_apk_resolve_string(apk, 0x7f010000, &text, nullptr), 0);
+        EXPECT_EQ(dexpp_apk_resource_values(apk, 0x7f010000, &count, nullptr), nullptr);
+
+        // The manifest is still read; only the table is unusable.
+        DexppManifest m{};
+        err = stale_error();
+        ASSERT_EQ(dexpp_apk_manifest(apk, &m, &err), 1);
+        EXPECT_EQ(err, nullptr);
+        EXPECT_STREQ(m.package, "com.example.dexpp");
+        dexpp_manifest_clear(&m);
+        EXPECT_EQ(take(dexpp_apk_package(apk, &err)), "com.example.dexpp");
+        EXPECT_EQ(err, nullptr);
+        dexpp_apk_free(apk);
+    }
+}
+
+TEST(CApiApk, ASuccessfulReadSetsTheErrorToNull)
+{
+    DexppApk *apk = open_apk("tests/data/sample.apk");
+    ASSERT_NE(apk, nullptr);
+    DexppError *err = stale_error();
+    DexppManifest m{};
+    ASSERT_EQ(dexpp_apk_manifest(apk, &m, &err), 1);
+    EXPECT_EQ(err, nullptr);
+    dexpp_manifest_clear(&m);
+    err = stale_error();
+    EXPECT_EQ(take(dexpp_apk_package(apk, &err)), "com.example.dexpp");
+    EXPECT_EQ(err, nullptr);
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_has_resources(apk, &err), 1);
+    EXPECT_EQ(err, nullptr);
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_resources_empty(apk, &err), 0);
+    EXPECT_EQ(err, nullptr);
+    uint32_t id = 0;
+    err = stale_error();
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "app_name", &id, &err), 1);
+    EXPECT_EQ(err, nullptr);
+    DexppText value{};
+    err = stale_error();
+    ASSERT_EQ(dexpp_apk_resolve_string(apk, id, &value, &err), 1);
+    EXPECT_EQ(err, nullptr);
+    dexpp_text_clear(&value);
+    // An id the table does not have is "nothing", not an error.
+    err = stale_error();
+    EXPECT_EQ(dexpp_apk_resolve_string(apk, 0x7f999999, &value, &err), 0);
+    EXPECT_EQ(err, nullptr);
+    dexpp_apk_free(apk);
+}
+
 TEST(CApiApk, ResolvesResources)
 {
     DexppApk *apk = open_apk("tests/data/sample.apk");
     ASSERT_NE(apk, nullptr);
-    EXPECT_EQ(dexpp_apk_has_resources(apk), 1);
-    EXPECT_EQ(dexpp_apk_resources_empty(apk), 0);
+    EXPECT_EQ(dexpp_apk_has_resources(apk, nullptr), 1);
+    EXPECT_EQ(dexpp_apk_resources_empty(apk, nullptr), 0);
 
     uint32_t id = 0;
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "app_name", &id), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "app_name", &id, nullptr), 1);
     EXPECT_EQ(id >> 24, 0x7fu);
     DexppResourceName name{};
-    ASSERT_EQ(dexpp_apk_resource_name(apk, id, &name), 1);
+    ASSERT_EQ(dexpp_apk_resource_name(apk, id, &name, nullptr), 1);
     EXPECT_STREQ(name.package, "com.example.dexpp");
     EXPECT_STREQ(name.type, "string");
     EXPECT_STREQ(name.entry, "app_name");
     dexpp_resource_name_clear(&name);
     DexppText value{};
-    ASSERT_EQ(dexpp_apk_resolve_string(apk, id, &value), 1);
+    ASSERT_EQ(dexpp_apk_resolve_string(apk, id, &value, nullptr), 1);
     EXPECT_EQ(str(value), "Dexpp Sample");
     dexpp_text_clear(&value);
 
-    EXPECT_EQ(dexpp_apk_resource_id(apk, "string", "nope", &id), 0);
-    EXPECT_EQ(dexpp_apk_resolve_string(apk, 0x7f999999, &value), 0);
+    EXPECT_EQ(dexpp_apk_resource_id(apk, "string", "nope", &id, nullptr), 0);
+    EXPECT_EQ(dexpp_apk_resolve_string(apk, 0x7f999999, &value, nullptr), 0);
     dexpp_apk_free(apk);
 }
 
@@ -406,14 +647,14 @@ TEST(CApiApk, ResolvesReferencesInTheManifest)
     DexppApk *apk = open_apk("tests/data/refs.apk");
     ASSERT_NE(apk, nullptr);
     uint32_t yes = 0, no = 0, min_sdk = 0, debug = 0, not_a_bool = 0;
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "yes", &yes), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "no", &no), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "integer", "min_sdk", &min_sdk), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "debug", &debug), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "not_a_bool", &not_a_bool), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "yes", &yes, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "no", &no, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "integer", "min_sdk", &min_sdk, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "debug", &debug, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "not_a_bool", &not_a_bool, nullptr), 1);
 
     DexppManifest m{};
-    ASSERT_EQ(dexpp_apk_manifest(apk, &m), 1);
+    ASSERT_EQ(dexpp_apk_manifest(apk, &m, nullptr), 1);
     EXPECT_EQ(m.has_min_sdk, 1);
     EXPECT_EQ(m.min_sdk, 23);
     EXPECT_EQ(m.min_sdk_reference, min_sdk);
@@ -509,7 +750,7 @@ TEST(CApiApk, ResolvesReferencesInTheManifest)
     // The plain-value manifest of sample.apk has no references.
     DexppApk *sample = open_apk("tests/data/sample.apk");
     ASSERT_NE(sample, nullptr);
-    ASSERT_EQ(dexpp_apk_manifest(sample, &m), 1);
+    ASSERT_EQ(dexpp_apk_manifest(sample, &m, nullptr), 1);
     EXPECT_EQ(m.min_sdk_reference, 0u);
     EXPECT_EQ(m.debuggable_reference, 0u);
     EXPECT_EQ(m.version_name_reference, 0u);
@@ -536,11 +777,11 @@ TEST(CApiApk, NullValuesReadAsNotWritten)
     DexppApk *apk = open_apk("tests/data/refs.apk");
     ASSERT_NE(apk, nullptr);
     uint32_t nothing = 0, no_permission = 0;
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "nothing", &nothing), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "no_permission", &no_permission), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "nothing", &nothing, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "no_permission", &no_permission, nullptr), 1);
 
     DexppManifest m{};
-    ASSERT_EQ(dexpp_apk_manifest(apk, &m), 1);
+    ASSERT_EQ(dexpp_apk_manifest(apk, &m, nullptr), 1);
     std::map<std::string, const DexppComponent *> by_name;
     for (size_t i = 0; i < m.component_count; ++i)
         by_name[m.components[i].name] = &m.components[i];
@@ -570,13 +811,13 @@ TEST(CApiApk, ListsTheValuesOfEveryConfiguration)
     DexppApk *apk = open_apk("tests/data/refs.apk");
     ASSERT_NE(apk, nullptr);
     uint32_t differs = 0, greeting = 0, same_as_yes = 0, yes = 0;
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "differs_on_v31", &differs), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "greeting", &greeting), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "same_as_yes", &same_as_yes), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "yes", &yes), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "differs_on_v31", &differs, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "greeting", &greeting, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "same_as_yes", &same_as_yes, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "yes", &yes, nullptr), 1);
 
     size_t count = 99;
-    DexppResourceValue *values = dexpp_apk_resource_values(apk, differs, &count);
+    DexppResourceValue *values = dexpp_apk_resource_values(apk, differs, &count, nullptr);
     ASSERT_EQ(count, 2u);
     EXPECT_STREQ(values[0].configuration, "");
     EXPECT_EQ(values[0].type, 0x12);
@@ -589,7 +830,7 @@ TEST(CApiApk, ListsTheValuesOfEveryConfiguration)
     EXPECT_EQ(values[1].integer, -1);
     dexpp_resource_value_array_free(values, count);
 
-    values = dexpp_apk_resource_values(apk, greeting, &count);
+    values = dexpp_apk_resource_values(apk, greeting, &count, nullptr);
     ASSERT_EQ(count, 3u);
     EXPECT_STREQ(values[1].configuration, "fr");
     ASSERT_NE(values[1].string.data, nullptr);
@@ -600,7 +841,7 @@ TEST(CApiApk, ListsTheValuesOfEveryConfiguration)
     dexpp_resource_value_array_free(values, count);
 
     // A reference is not followed.
-    values = dexpp_apk_resource_values(apk, same_as_yes, &count);
+    values = dexpp_apk_resource_values(apk, same_as_yes, &count, nullptr);
     ASSERT_EQ(count, 1u);
     EXPECT_EQ(values[0].type, 0x01);
     EXPECT_EQ(values[0].data, yes);
@@ -609,7 +850,7 @@ TEST(CApiApk, ListsTheValuesOfEveryConfiguration)
     dexpp_resource_value_array_free(values, count);
 
     count = 99;
-    EXPECT_EQ(dexpp_apk_resource_values(apk, 0x7f999999, &count), nullptr);
+    EXPECT_EQ(dexpp_apk_resource_values(apk, 0x7f999999, &count, nullptr), nullptr);
     EXPECT_EQ(count, 0u);
     dexpp_resource_value_array_free(nullptr, 0);
     dexpp_apk_free(apk);
@@ -618,7 +859,7 @@ TEST(CApiApk, ListsTheValuesOfEveryConfiguration)
     DexppApk *bare = open_apk("tests/data/app.apk");
     ASSERT_NE(bare, nullptr);
     count = 99;
-    EXPECT_EQ(dexpp_apk_resource_values(bare, differs, &count), nullptr);
+    EXPECT_EQ(dexpp_apk_resource_values(bare, differs, &count, nullptr), nullptr);
     EXPECT_EQ(count, 0u);
     dexpp_apk_free(bare);
 }
@@ -628,36 +869,36 @@ TEST(CApiApk, ResolvesBooleanAndIntegerResources)
     DexppApk *apk = open_apk("tests/data/refs.apk");
     ASSERT_NE(apk, nullptr);
     uint32_t yes = 0, same_as_yes = 0, no = 0, min_sdk = 0, not_a_bool = 0;
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "yes", &yes), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "same_as_yes", &same_as_yes), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "no", &no), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "integer", "min_sdk", &min_sdk), 1);
-    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "not_a_bool", &not_a_bool), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "yes", &yes, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "same_as_yes", &same_as_yes, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "bool", "no", &no, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "integer", "min_sdk", &min_sdk, nullptr), 1);
+    ASSERT_EQ(dexpp_apk_resource_id(apk, "string", "not_a_bool", &not_a_bool, nullptr), 1);
 
     int b = -1;
-    ASSERT_EQ(dexpp_apk_resolve_bool(apk, yes, &b), 1);
+    ASSERT_EQ(dexpp_apk_resolve_bool(apk, yes, &b, nullptr), 1);
     EXPECT_EQ(b, 1);
-    ASSERT_EQ(dexpp_apk_resolve_bool(apk, same_as_yes, &b), 1);
+    ASSERT_EQ(dexpp_apk_resolve_bool(apk, same_as_yes, &b, nullptr), 1);
     EXPECT_EQ(b, 1);
-    ASSERT_EQ(dexpp_apk_resolve_bool(apk, no, &b), 1);
+    ASSERT_EQ(dexpp_apk_resolve_bool(apk, no, &b, nullptr), 1);
     EXPECT_EQ(b, 0);
     // The string "true" reads as true, as Android reads it.
-    ASSERT_EQ(dexpp_apk_resolve_bool(apk, not_a_bool, &b), 1);
+    ASSERT_EQ(dexpp_apk_resolve_bool(apk, not_a_bool, &b, nullptr), 1);
     EXPECT_EQ(b, 1);
-    EXPECT_EQ(dexpp_apk_resolve_bool(apk, 0x7f999999, &b), 0);
+    EXPECT_EQ(dexpp_apk_resolve_bool(apk, 0x7f999999, &b, nullptr), 0);
 
     int64_t n = 0;
-    ASSERT_EQ(dexpp_apk_resolve_int(apk, min_sdk, &n), 1);
+    ASSERT_EQ(dexpp_apk_resolve_int(apk, min_sdk, &n, nullptr), 1);
     EXPECT_EQ(n, 23);
-    EXPECT_EQ(dexpp_apk_resolve_int(apk, not_a_bool, &n), 0);
-    EXPECT_EQ(dexpp_apk_resolve_int(apk, 0x7f999999, &n), 0);
+    EXPECT_EQ(dexpp_apk_resolve_int(apk, not_a_bool, &n, nullptr), 0);
+    EXPECT_EQ(dexpp_apk_resolve_int(apk, 0x7f999999, &n, nullptr), 0);
     dexpp_apk_free(apk);
 
     // No resource table at all.
     DexppApk *bare = open_apk("tests/data/app.apk");
     ASSERT_NE(bare, nullptr);
-    EXPECT_EQ(dexpp_apk_resolve_bool(bare, yes, &b), 0);
-    EXPECT_EQ(dexpp_apk_resolve_int(bare, min_sdk, &n), 0);
+    EXPECT_EQ(dexpp_apk_resolve_bool(bare, yes, &b, nullptr), 0);
+    EXPECT_EQ(dexpp_apk_resolve_int(bare, min_sdk, &n, nullptr), 0);
     dexpp_apk_free(bare);
 }
 

@@ -152,7 +152,8 @@ lookup that finds nothing is not an error: it gives an absent value.
 
 ```text
 dexpp.Error
-├── InvalidApkError        not a ZIP archive, or an APK with no classes.dex
+├── InvalidApkError        not a ZIP archive, an APK with no classes.dex, or a
+│                          manifest or resource table that cannot be decoded
 ├── InvalidDexError        a DEX file that cannot be parsed
 ├── UnsupportedDexError    a DEX format the editable model does not read
 └── ModelError             an operation on a Model failed

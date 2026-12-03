@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalInt;
 
 /**
@@ -305,5 +306,26 @@ final class ApkMetadataExamples {
             System.out.println("InvalidApkException: " + e.getMessage());
         }
         // --8<-- [end:memory]
+    }
+
+    static void damaged() throws IOException {
+        // --8<-- [start:damaged]
+        // app.apk holds a few bytes of text under the name AndroidManifest.xml, and it has no
+        // resources.arsc.
+        byte[] damagedData = Files.readAllBytes(Path.of("../../tests/data/app.apk"));
+        try (Apk damaged = Apk.fromBytes(damagedData, "app.apk")) {
+            // No resource table in the archive: an empty value, and no error.
+            Optional<ResourceTable> damagedTable = damaged.resources();
+            System.out.println("has a resource table: " + damagedTable.isPresent());
+
+            // A manifest that is there but cannot be decoded: an error.
+            try {
+                Optional<Manifest> manifest = damaged.manifest();
+                System.out.println(manifest.isPresent());
+            } catch (InvalidApkException e) {
+                System.out.println("InvalidApkException: " + e.getMessage());
+            }
+        }
+        // --8<-- [end:damaged]
     }
 }

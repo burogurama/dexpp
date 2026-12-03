@@ -130,6 +130,16 @@ failure it returns `NULL` (or 0) and sets `*err` to a new error object. On
 success it sets `*err` to `NULL`, so `dexpp_error_free(err)` is always
 allowed. Pass `NULL` for `err` when you do not need the details.
 
+Some functions also return `NULL` or 0 when there is nothing to return, and
+that is not an error. `dexpp_apk_manifest` is one: it returns 0 for an APK
+without a manifest, and also for an APK whose manifest cannot be decoded.
+`*err` tells the two cases apart. It is `NULL` when there is no manifest, and
+an error with code `DEXPP_ERROR_INVALID_APK` when the manifest cannot be
+decoded. The functions that read the resource table work the same way:
+`dexpp_apk_has_resources`, `dexpp_apk_resolve_string` and the others each
+take an `err`. See
+[A manifest or a table that cannot be decoded](guide/apk.md#a-manifest-or-a-table-that-cannot-be-decoded).
+
 - `dexpp_error_code(err)` says what went wrong (see the table below).
 - `dexpp_error_message(err)` describes it. The string belongs to the error.
 - For `DEXPP_ERROR_INVALID_MODEL`, `dexpp_error_problem_count(err)` gives the
@@ -144,7 +154,7 @@ Each code matches an error of the other bindings:
 | `DEXPP_ERROR_FILE_NOT_FOUND` | `ErrFileNotFound` | `FileNotFoundError` | The path does not exist. |
 | `DEXPP_ERROR_CANNOT_READ` | `ErrCannotRead` | `OSError` | The path exists but cannot be read, for example a directory. |
 | `DEXPP_ERROR_CANNOT_WRITE` | `ErrCannotWrite` | `OSError` | The file cannot be created or written. |
-| `DEXPP_ERROR_INVALID_APK` | `ErrInvalidAPK` | `InvalidApkError` | Not a ZIP archive, or an APK with no `classes.dex`. |
+| `DEXPP_ERROR_INVALID_APK` | `ErrInvalidAPK` | `InvalidApkError` | Not a ZIP archive, an APK with no `classes.dex`, or a manifest or resource table that cannot be decoded. |
 | `DEXPP_ERROR_INVALID_DEX` | `ErrInvalidDex` | `InvalidDexError` | A DEX file cannot be parsed. |
 | `DEXPP_ERROR_UNSUPPORTED_DEX` | `ErrUnsupportedDex` | `UnsupportedDexError` | A DEX format the model does not read, such as version 41. |
 | `DEXPP_ERROR_INVALID_MODEL` | `ErrInvalidModel` | `InvalidModelError` | A model breaks rules of the DEX format. |
@@ -221,6 +231,15 @@ Use `errors.As` to read the code and the message:
 ```text
 --8<-- "bindings/go/dexpp/testdata/examples/errors.base.txt"
 ```
+
+A few methods can both find nothing and fail. They return the absent value
+and a `nil` error when there is nothing, and an error when the call failed.
+`Apk.Manifest()` returns `(Manifest, bool, error)`: the `bool` is false and
+the error is `nil` for an APK without a manifest, and the error is
+`dexpp.ErrInvalidAPK` for an APK whose manifest cannot be decoded.
+`Apk.Package()`, `Apk.Resources()` and `Apk.ResolveString(id)` follow the
+same rule. See
+[A manifest or a table that cannot be decoded](guide/apk.md#a-manifest-or-a-table-that-cannot-be-decoded).
 
 The [editing guide](guide/editing-dex.md#errors) shows the errors of the
 model, with the problems of an invalid model.

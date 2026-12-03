@@ -36,7 +36,9 @@ class Error(ValueError):
     """
 
 class InvalidApkError(Error):
-    """The file is not a ZIP archive, or the APK has no `classes.dex`."""
+    """The file is not a ZIP archive, the APK has no `classes.dex`, or its manifest
+    or resource table is there but cannot be decoded.
+    """
 
 class InvalidDexError(Error):
     """A DEX file cannot be parsed: it is not a DEX file, or it is damaged."""
@@ -2543,17 +2545,45 @@ class Apk:
         """
     @property
     def manifest(self) -> Optional[Manifest]:
-        """The decoded manifest, or `None` when the APK has none or it cannot be
-        decoded.
+        """The decoded manifest, or `None` when the APK has no `AndroidManifest.xml`.
+
+        A manifest that is there but cannot be decoded is an error, not `None`.
+        The manifest is decoded on the first read and kept. A failure is kept
+        too, so every read raises the same error.
+
+        When the resource table cannot be decoded, the manifest is still
+        returned. Its attributes that are written as resource references then
+        have an unknown value, and reading `resources` raises the error.
+
+        Raises:
+            InvalidApkError: The APK has an `AndroidManifest.xml` entry that
+                cannot be used: the entry cannot be extracted (it is damaged,
+                or uses a compression method dexpp does not read), or it is
+                not a binary XML document. The message starts with the path
+                given to `open` or the label given to `from_bytes`.
         """
     @property
     def resources(self) -> Optional[ResourceTable]:
-        """The decoded resource table, or `None` when the APK has none or it cannot be
-        decoded.
+        """The decoded resource table, or `None` when the APK has no `resources.arsc`.
+
+        A table that is there but cannot be decoded is an error, not `None`. The
+        table is decoded on the first read and kept. A failure is kept too, so
+        every read raises the same error.
+
+        Raises:
+            InvalidApkError: The APK has a `resources.arsc` entry that cannot be
+                used: the entry cannot be extracted (it is damaged, or uses a
+                compression method dexpp does not read), or it is not a
+                resource table. The message starts with the path given to
+                `open` or the label given to `from_bytes`.
         """
     def resolve_string(self, reference_id: int) -> Optional[str]:
         """The value of a string resource, through `resources`. `None` when there is no
         resource table or the id is not a string resource.
+
+        Raises:
+            InvalidApkError: The APK has a resource table that cannot be decoded,
+                as for `resources`.
         """
     @property
     def signing(self) -> SigningInfo:

@@ -17,7 +17,10 @@ public enum ErrorCode {
     CANNOT_READ(2),
     /** The file cannot be created or written. */
     CANNOT_WRITE(3),
-    /** The file is not a ZIP archive, or the APK has no {@code classes.dex}. */
+    /**
+     * The file is not a ZIP archive, the APK has no {@code classes.dex}, or its manifest or
+     * resource table is there but cannot be decoded.
+     */
     INVALID_APK(4),
     /** A DEX file cannot be parsed. */
     INVALID_DEX(5),

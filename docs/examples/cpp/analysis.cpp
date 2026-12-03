@@ -8,6 +8,7 @@
 #include <expected>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -24,7 +25,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    // manifest() is null when the APK has no manifest it can decode.
+    // manifest() is null when the APK has no manifest, or one that cannot be
+    // decoded (manifest_error() tells which).
     if (const dex::apk::Manifest *manifest = apk->manifest()) {
         std::cout << "package: " << manifest->package() << '\n';
         for (const dex::apk::Component &component : manifest->components())
@@ -60,6 +62,22 @@ int main(int argc, char **argv)
         }
     }
     // --8<-- [end:graph]
+
+    // --8<-- [start:damaged]
+    // manifest() is null in two cases.  manifest_error() tells them apart.
+    const dex::apk::Manifest *found = apk->manifest();
+    std::optional<dex::Error> manifest_error = apk->manifest_error();
+    if (found != nullptr)
+        std::cout << "the manifest of " << found->package() << '\n';
+    else if (!manifest_error)
+        std::cout << "the APK has no manifest\n";
+    else
+        std::cout << "the manifest cannot be decoded: " << manifest_error->message << '\n';
+
+    // The resource table works the same way.
+    if (std::optional<dex::Error> resources_error = apk->resources_error())
+        std::cout << "the resource table cannot be decoded: " << resources_error->message << '\n';
+    // --8<-- [end:damaged]
 
     // --8<-- [start:memory]
     // The bytes can come from anywhere: a download, an upload, a database.

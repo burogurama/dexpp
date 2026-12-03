@@ -18,6 +18,12 @@ import java.util.OptionalLong;
  * separate object, which {@link #analysis()} returns. The manifest, the resources and the signing
  * information are each decoded on first use and kept.
  *
+ * <p>An APK without a manifest or without a resource table is not an error: {@link #manifest()},
+ * {@link #packageName()}, {@link #resources()} and {@link #resolveString} then return an empty
+ * value. A manifest or a table that is in the archive but cannot be decoded is an error: these
+ * methods throw an {@link InvalidApkException}. The failure is kept like the decoded object, so
+ * every call throws again.
+ *
  * <p>It is a handle: {@link #close()} frees it, and a {@link java.lang.ref.Cleaner} frees it when
  * it is no longer used.
  */
@@ -142,10 +148,21 @@ public final class Apk implements AutoCloseable {
     /**
      * The app's package name, from the manifest.
      *
-     * @return the package name, or empty when the APK has no manifest or it cannot be decoded
+     * @return the package name, or empty when the APK has no manifest
+     * @throws InvalidApkException if the APK has a manifest that cannot be decoded (see {@link
+     *     #manifest()})
      */
     public Optional<String> packageName() {
-        return handle.call(a -> Mem.takeOptString(Native.dexpp_apk_package(a)));
+        return handle.call(a -> {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment err = Errors.slot(arena);
+                MemorySegment name = Native.dexpp_apk_package(a, err);
+                if (Errors.isSet(err)) {
+                    throw Errors.unchecked(err);
+                }
+                return Mem.takeOptString(name);
+            }
+        });
     }
 
     /**
@@ -194,13 +211,28 @@ public final class Apk implements AutoCloseable {
     /**
      * The decoded manifest.
      *
-     * @return the manifest, or empty when the APK has none or it cannot be decoded
+     * <p>An APK without an {@code AndroidManifest.xml} gives an empty value. A manifest that is
+     * there but cannot be decoded is an error instead.
+     *
+     * <p>When the resource table cannot be decoded, the manifest is still returned. Its attributes
+     * that are written as resource references then have an unknown value, and {@link #resources()}
+     * throws.
+     *
+     * @return the manifest, or empty when the APK has none
+     * @throws InvalidApkException if the APK has an {@code AndroidManifest.xml} entry that cannot
+     *     be used: the entry cannot be extracted (it is damaged, or uses a compression method dexpp
+     *     does not read), or it is not a binary XML document. The message starts with the path
+     *     given to {@link #open(Path)} or the label given to {@link #fromBytes(byte[], String)}.
      */
     public Optional<Manifest> manifest() {
         return handle.call(a -> {
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment m = arena.allocate(Layouts.Manifest.LAYOUT);
-                if (Native.dexpp_apk_manifest(a, m) == 0) {
+                MemorySegment err = Errors.slot(arena);
+                if (Native.dexpp_apk_manifest(a, m, err) == 0) {
+                    if (Errors.isSet(err)) {
+                        throw Errors.unchecked(err);
+                    }
                     return Optional.empty();
                 }
                 try {
@@ -355,10 +387,28 @@ public final class Apk implements AutoCloseable {
     /**
      * The decoded resource table.
      *
-     * @return the table, or empty when the APK has none or it cannot be decoded
+     * <p>An APK without a {@code resources.arsc} gives an empty value. A table that is there but
+     * cannot be decoded is an error instead.
+     *
+     * @return the table, or empty when the APK has none
+     * @throws InvalidApkException if the APK has a {@code resources.arsc} entry that cannot be
+     *     used: the entry cannot be extracted (it is damaged, or uses a compression method dexpp
+     *     does not read), or it is not a resource table. The message starts with the path given to
+     *     {@link #open(Path)} or the label given to {@link #fromBytes(byte[], String)}.
      */
     public Optional<ResourceTable> resources() {
-        boolean has = handle.callBoolean(a -> Native.dexpp_apk_has_resources(a) != 0);
+        boolean has = handle.callBoolean(a -> {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment err = Errors.slot(arena);
+                if (Native.dexpp_apk_has_resources(a, err) != 0) {
+                    return true;
+                }
+                if (Errors.isSet(err)) {
+                    throw Errors.unchecked(err);
+                }
+                return false;
+            }
+        });
         return has ? Optional.of(new ResourceTable(this)) : Optional.empty();
     }
 
@@ -369,12 +419,18 @@ public final class Apk implements AutoCloseable {
      * @param id a resource id
      * @return the string, or empty when the APK has no resource table, or the id is not a string
      *     resource
+     * @throws InvalidApkException if the APK has a resource table that cannot be decoded, as for
+     *     {@link #resources()}
      */
     public Optional<String> resolveString(int id) {
         return handle.call(a -> {
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment out = arena.allocate(Layouts.Text.LAYOUT);
-                if (Native.dexpp_apk_resolve_string(a, id, out) == 0) {
+                MemorySegment err = Errors.slot(arena);
+                if (Native.dexpp_apk_resolve_string(a, id, out, err) == 0) {
+                    if (Errors.isSet(err)) {
+                        throw Errors.unchecked(err);
+                    }
                     return Optional.empty();
                 }
                 try {

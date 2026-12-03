@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+### A manifest or a resource table that cannot be decoded is an error
+
+Before, an APK whose `AndroidManifest.xml` could not be decoded looked the
+same as an APK without a manifest: both gave "no manifest". The same was true
+for `resources.arsc`. A caller could not tell a damaged APK from an APK that
+simply has no such file. Now the two cases are different. A missing entry is
+still "no value". An entry that is in the archive but cannot be used is an
+error. "Cannot be used" means one of two things: the entry cannot be
+extracted (its data is damaged, or it uses a compression method dexpp does
+not read), or its content is not binary XML (for the manifest) or not a
+resource table (for `resources.arsc`). The error message starts with the path
+or the label of the APK, then names the entry. When an archive lists the name
+more than once, the first entry counts, as before.
+
+- C++: new `Apk::manifest_error()` and `Apk::resources_error()`. Each returns
+  a `std::optional<dex::Error>`. It is empty when the object decoded, and also
+  when the archive has no such entry. It holds an error only when the entry is
+  there and cannot be used: `InvalidApk` when it cannot be extracted,
+  `InvalidXml` for a manifest that is not binary XML, `InvalidResources` for a
+  table that cannot be decoded. `manifest()` and `resources()` are unchanged:
+  they still return a null pointer in both cases. The error is computed once,
+  together with the object.
+- Breaking, Python: `Apk.manifest`, `Apk.resources` and `Apk.resolve_string`
+  raise `dexpp.InvalidApkError` when the entry is there but cannot be used.
+  Before, they returned `None`. They still return `None` when the APK has no
+  such entry.
+- Breaking, C: every function that reads the manifest or the resource table
+  takes a `DexppError **err` as a new last argument: `dexpp_apk_package`,
+  `dexpp_apk_manifest`, `dexpp_apk_has_resources`,
+  `dexpp_apk_resources_empty`, `dexpp_apk_resource_name`,
+  `dexpp_apk_resolve_string`, `dexpp_apk_resource_values`,
+  `dexpp_apk_resolve_bool`, `dexpp_apk_resolve_int` and
+  `dexpp_apk_resource_id`. A missing entry gives the "nothing" result (0 or
+  `NULL`) with `*err` set to `NULL`. An entry that cannot be used gives the
+  same result with a `DEXPP_ERROR_INVALID_APK` error. `err` may be `NULL`.
+- Breaking, Go: `Apk.Manifest()` returns `(Manifest, bool, error)`,
+  `Apk.Package()` and `Apk.ResolveString(id)` return `(string, bool, error)`,
+  and `Apk.Resources()` returns `(*ResourceTable, error)`. The error is
+  `dexpp.ErrInvalidAPK` when the entry is there but cannot be used, and `nil`
+  when the APK has no such entry. The methods of `ResourceTable` are
+  unchanged.
+- Breaking, Java: `Apk.manifest()`, `Apk.packageName()`, `Apk.resources()`
+  and `Apk.resolveString(id)` throw `InvalidApkException` when the entry is
+  there but cannot be used. Before, they returned an empty `Optional`. They
+  still return an empty `Optional` when the APK has no such entry.
+- The manifest and the resource table are independent. When only the table
+  cannot be decoded, the manifest is still returned, and its attributes that
+  are written as resource references read as unknown, as before.
+- The code analysis does not need either of them: `analysis()` works as
+  before on such an APK.
+
 ### Build
 
 - CI now builds the shared C++ library (`DEXPP_BUILD_SHARED`) on Linux with

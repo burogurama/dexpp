@@ -389,11 +389,10 @@ inline DexppErrorCode error_code(dex::ErrorCode c)
         return DEXPP_ERROR_VERSION_TOO_LOW;
     case dex::ErrorCode::InvalidXml:
     case dex::ErrorCode::InvalidResources:
-        // The shim never reports a failure of axml::parse or
-        // ResourceTable::parse: dexpp_apk_manifest gives 0 and
-        // dexpp_apk_has_resources gives 0 when they fail.  So neither code
-        // can reach C, and the API has no code for them.
-        return DEXPP_ERROR_INTERNAL;
+        // These reach C only from an APK whose manifest or resource table
+        // cannot be decoded (Apk::manifest_error, Apk::resources_error).
+        // For a C caller that is a damaged APK, like a damaged entry.
+        return DEXPP_ERROR_INVALID_APK;
     }
     return DEXPP_ERROR_INTERNAL;
 }

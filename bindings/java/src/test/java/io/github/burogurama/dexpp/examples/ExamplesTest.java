@@ -93,6 +93,8 @@ class ExamplesTest {
                             ApkMetadataExamples::entries),
                     new Example("apk_metadata", "memory", ApkMetadataExamples.class,
                             ApkMetadataExamples::memory),
+                    new Example("apk_metadata", "damaged", ApkMetadataExamples.class,
+                            ApkMetadataExamples::damaged),
                     new Example("code", "load", CodeExamples.class, CodeExamples::load),
                     new Example("code", "classes", CodeExamples.class, CodeExamples::classes),
                     new Example("code", "methods", CodeExamples.class, CodeExamples::methods),

@@ -11,11 +11,13 @@ import ast
 import enum
 import gc
 import inspect
+import io
 import os
 import pickle
 import re
 import tempfile
 import types
+import zipfile
 
 import dexpp
 
@@ -1155,6 +1157,115 @@ def test_apk_from_bytes_errors():
 
     # Not a bytes-like object at all.
     assert _raises_type_error(lambda: dexpp.Apk.from_bytes("tests/data/sample.apk"))
+
+
+def _zip_bytes(entries, cannot_extract=()):
+    """A ZIP archive that holds `entries` (a dict of name to bytes), stored.
+
+    Each name in `cannot_extract` gets a compression method that no reader
+    has (99), in both of its headers, so the entry is listed but its data
+    cannot be extracted.
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
+    archive_bytes = bytearray(buffer.getvalue())
+    for name in cannot_extract:
+        encoded = name.encode()
+        at = archive_bytes.find(encoded)
+        while at != -1:
+            # The name is 30 bytes into a local file header, whose method
+            # field is at offset 8, and 46 bytes into a central directory
+            # header, whose method field is at offset 10.
+            if archive_bytes[at - 30 : at - 26] == b"PK\x03\x04":
+                archive_bytes[at - 22 : at - 20] = (99).to_bytes(2, "little")
+            if archive_bytes[at - 46 : at - 42] == b"PK\x01\x02":
+                archive_bytes[at - 36 : at - 34] = (99).to_bytes(2, "little")
+            at = archive_bytes.find(encoded, at + 1)
+    return bytes(archive_bytes)
+
+
+_NOT_A_COMPILED_FILE = b"this is plain text, not a compiled Android file"
+
+
+def test_apk_without_manifest_or_resources_gives_none():
+    # multidex.apk holds DEX files only.  Nothing there is not an error.
+    apk = dexpp.Apk.open("tests/data/multidex.apk")
+    assert apk.manifest is None
+    assert apk.resources is None
+    assert apk.resolve_string(0x7F010000) is None
+
+    built = dexpp.Apk.from_bytes(_zip_bytes({"classes.dex": b"x"}))
+    assert built.manifest is None
+    assert built.resources is None
+    # The same file name in a folder is another entry.
+    nested = dexpp.Apk.from_bytes(_zip_bytes({"assets/AndroidManifest.xml": b"x"}))
+    assert nested.manifest is None
+
+
+def test_apk_manifest_that_cannot_be_decoded_raises():
+    # The entry is there, but it is not binary XML.
+    apk = dexpp.Apk.from_bytes(
+        _zip_bytes({"AndroidManifest.xml": _NOT_A_COMPILED_FILE}), "upload.apk"
+    )
+    error = _error_from(lambda: apk.manifest)
+    assert type(error) is dexpp.InvalidApkError
+    assert isinstance(error, ValueError)
+    assert str(error).startswith("upload.apk: AndroidManifest.xml: "), str(error)
+    # The failure is kept: every read raises the same error.
+    assert str(_error_from(lambda: apk.manifest)) == str(error)
+    # The APK has no resource table, and that is still not an error.
+    assert apk.resources is None
+
+    # The entry is there, but its data cannot be extracted.
+    damaged = dexpp.Apk.from_bytes(
+        _zip_bytes({"AndroidManifest.xml": b"x"}, cannot_extract=["AndroidManifest.xml"])
+    )
+    error = _error_from(lambda: damaged.manifest)
+    assert type(error) is dexpp.InvalidApkError
+    assert str(error) == "<apk>: AndroidManifest.xml: unsupported compression method 99"
+
+    # app.apk, a fixture, holds a few bytes of text as its manifest.  The
+    # message starts with the path.
+    error = _error_from(lambda: dexpp.Apk.open("tests/data/app.apk").manifest)
+    assert type(error) is dexpp.InvalidApkError
+    assert str(error).startswith("tests/data/app.apk: AndroidManifest.xml: "), str(error)
+
+
+def test_apk_resources_that_cannot_be_decoded_raise():
+    with open("tests/data/sample.apk", "rb") as f:
+        sample = dexpp.Apk.from_bytes(f.read())
+    manifest = sample.read("AndroidManifest.xml")
+    assert manifest is not None
+
+    # The entry is there, but it is not a resource table.
+    apk = dexpp.Apk.from_bytes(
+        _zip_bytes({"AndroidManifest.xml": manifest, "resources.arsc": _NOT_A_COMPILED_FILE}),
+        "upload.apk",
+    )
+    error = _error_from(lambda: apk.resources)
+    assert type(error) is dexpp.InvalidApkError
+    assert str(error).startswith("upload.apk: resources.arsc: "), str(error)
+    assert str(_error_from(lambda: apk.resources)) == str(error)
+    # Apk.resolve_string goes through the table, so it raises the same error.
+    assert str(_error_from(lambda: apk.resolve_string(0x7F010000))) == str(error)
+    # The manifest does not need the table: it is still read.
+    assert apk.manifest is not None
+    assert apk.manifest.package == "com.example.dexpp"
+
+    # Binary XML is a compiled file, but not a resource table.
+    xml = dexpp.Apk.from_bytes(_zip_bytes({"resources.arsc": manifest}))
+    assert type(_error_from(lambda: xml.resources)) is dexpp.InvalidApkError
+
+    # The entry is there, but its data cannot be extracted.
+    damaged = dexpp.Apk.from_bytes(
+        _zip_bytes({"resources.arsc": b"x"}, cannot_extract=["resources.arsc"])
+    )
+    error = _error_from(lambda: damaged.resources)
+    assert type(error) is dexpp.InvalidApkError
+    assert str(error) == "<apk>: resources.arsc: unsupported compression method 99"
+    assert damaged.manifest is None
 
 
 def test_apk_analysis_threads():

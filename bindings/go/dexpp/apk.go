@@ -17,6 +17,12 @@ import (
 // signatures. The code is a separate object, which Analysis returns. The
 // manifest, the resources and the signing information are each decoded on
 // first use and kept. It is a handle (see the package documentation).
+//
+// An APK without a manifest or without a resource table is not an error:
+// Manifest, Package, Resources and ResolveString then return no value and a
+// nil error. A manifest or a table that is in the archive but cannot be
+// decoded is an error with CodeInvalidAPK. The failure is kept like the
+// decoded object, so every call returns an equal error.
 type Apk struct{ ptr *C.DexppApk }
 
 // OpenAPK opens an APK file. It fails with CodeFileNotFound, CodeCannotRead
@@ -117,10 +123,18 @@ func (a *Apk) Read(name string) ([]byte, bool) {
 }
 
 // Package returns the app's package name, from the manifest. The bool is
-// false when the APK has no manifest or the manifest cannot be decoded.
-func (a *Apk) Package() (string, bool) {
+// false when the APK has no manifest; the error is then nil. It fails with
+// CodeInvalidAPK when the APK has a manifest that cannot be decoded (see
+// Manifest).
+func (a *Apk) Package() (string, bool, error) {
 	defer runtime.KeepAlive(a)
-	return takeOptString(C.dexpp_apk_package(a.p()))
+	var cerr *C.DexppError
+	name := C.dexpp_apk_package(a.p(), &cerr)
+	if cerr != nil {
+		return "", false, goError(cerr)
+	}
+	pkg, ok := takeOptString(name)
+	return pkg, ok, nil
 }
 
 // Analysis returns the code of the APK: a Context over every classes*.dex
@@ -567,13 +581,29 @@ func goComponent(c *C.DexppComponent) Component {
 	return out
 }
 
-// Manifest returns the decoded manifest. The bool is false when the APK has
-// no manifest or it cannot be decoded.
-func (a *Apk) Manifest() (Manifest, bool) {
+// Manifest returns the decoded manifest.
+//
+// The bool is false when the APK has no AndroidManifest.xml. That is not an
+// error: the error is then nil.
+//
+// It fails with CodeInvalidAPK when the APK has an AndroidManifest.xml entry
+// that cannot be used: the entry cannot be extracted (it is damaged, or uses
+// a compression method dexpp does not read), or it is not a binary XML
+// document. The message starts with the path given to OpenAPK or the label
+// given to OpenAPKBytes.
+//
+// When the resource table cannot be decoded, the manifest is still returned.
+// Its attributes that are written as resource references then have an unknown
+// value, and Resources returns the error.
+func (a *Apk) Manifest() (Manifest, bool, error) {
 	defer runtime.KeepAlive(a)
 	var m C.DexppManifest
-	if C.dexpp_apk_manifest(a.p(), &m) == 0 {
-		return Manifest{}, false
+	var cerr *C.DexppError
+	if C.dexpp_apk_manifest(a.p(), &m, &cerr) == 0 {
+		if cerr != nil {
+			return Manifest{}, false, goError(cerr)
+		}
+		return Manifest{}, false, nil
 	}
 	defer C.dexpp_manifest_clear(&m)
 	out := Manifest{
@@ -623,7 +653,7 @@ func (a *Apk) Manifest() (Manifest, bool) {
 			out.Components[i] = goComponent(&components[i])
 		}
 	}
-	return out, true
+	return out, true, nil
 }
 
 // ---- Resources ----------------------------------------------------------- //
@@ -694,14 +724,26 @@ func (v ResourceValue) AsInt() (int64, bool) {
 // the Apk it came from, so it needs that Apk to stay open.
 type ResourceTable struct{ apk *Apk }
 
-// Resources returns the decoded resource table, or nil when the APK has none
-// or it cannot be decoded.
-func (a *Apk) Resources() *ResourceTable {
+// Resources returns the decoded resource table.
+//
+// The table is nil when the APK has no resources.arsc. That is not an error:
+// the error is then nil too.
+//
+// It fails with CodeInvalidAPK when the APK has a resources.arsc entry that
+// cannot be used: the entry cannot be extracted (it is damaged, or uses a
+// compression method dexpp does not read), or it is not a resource table. The
+// message starts with the path given to OpenAPK or the label given to
+// OpenAPKBytes.
+func (a *Apk) Resources() (*ResourceTable, error) {
 	defer runtime.KeepAlive(a)
-	if C.dexpp_apk_has_resources(a.p()) == 0 {
-		return nil
+	var cerr *C.DexppError
+	if C.dexpp_apk_has_resources(a.p(), &cerr) == 0 {
+		if cerr != nil {
+			return nil, goError(cerr)
+		}
+		return nil, nil
 	}
-	return &ResourceTable{apk: a}
+	return &ResourceTable{apk: a}, nil
 }
 
 func (t *ResourceTable) p() *C.DexppApk {
@@ -714,7 +756,7 @@ func (t *ResourceTable) p() *C.DexppApk {
 // Empty reports whether the table has no entries.
 func (t *ResourceTable) Empty() bool {
 	defer runtime.KeepAlive(t)
-	return C.dexpp_apk_resources_empty(t.p()) != 0
+	return C.dexpp_apk_resources_empty(t.p(), nil) != 0
 }
 
 // NameOf returns the name of the resource with this id. The bool is false
@@ -722,7 +764,7 @@ func (t *ResourceTable) Empty() bool {
 func (t *ResourceTable) NameOf(id uint32) (ResourceName, bool) {
 	defer runtime.KeepAlive(t)
 	var out C.DexppResourceName
-	if C.dexpp_apk_resource_name(t.p(), C.uint32_t(id), &out) == 0 {
+	if C.dexpp_apk_resource_name(t.p(), C.uint32_t(id), &out, nil) == 0 {
 		return ResourceName{}, false
 	}
 	defer C.dexpp_resource_name_clear(&out)
@@ -732,10 +774,13 @@ func (t *ResourceTable) NameOf(id uint32) (ResourceName, bool) {
 // ResolveString returns the value of a string resource. The bool is false
 // when the id is missing or its value is not a string.
 func (t *ResourceTable) ResolveString(id uint32) (string, bool) {
-	if t == nil {
-		panicNil("ResourceTable")
+	defer runtime.KeepAlive(t)
+	var out C.DexppText
+	if C.dexpp_apk_resolve_string(t.p(), C.uint32_t(id), &out, nil) == 0 {
+		return "", false
 	}
-	return t.apk.ResolveString(id)
+	defer C.dexpp_text_clear(&out)
+	return goText(out), true
 }
 
 // Values returns every value of the resource with this id, one for each
@@ -747,7 +792,7 @@ func (t *ResourceTable) ResolveString(id uint32) (string, bool) {
 func (t *ResourceTable) Values(id uint32) []ResourceValue {
 	defer runtime.KeepAlive(t)
 	var count C.size_t
-	values := C.dexpp_apk_resource_values(t.p(), C.uint32_t(id), &count)
+	values := C.dexpp_apk_resource_values(t.p(), C.uint32_t(id), &count, nil)
 	if values == nil || count == 0 {
 		return nil
 	}
@@ -777,7 +822,7 @@ func (t *ResourceTable) Values(id uint32) []ResourceValue {
 func (t *ResourceTable) ResolveBool(id uint32) (bool, bool) {
 	defer runtime.KeepAlive(t)
 	var out C.int
-	if C.dexpp_apk_resolve_bool(t.p(), C.uint32_t(id), &out) == 0 {
+	if C.dexpp_apk_resolve_bool(t.p(), C.uint32_t(id), &out, nil) == 0 {
 		return false, false
 	}
 	return out != 0, true
@@ -789,7 +834,7 @@ func (t *ResourceTable) ResolveBool(id uint32) (bool, bool) {
 func (t *ResourceTable) ResolveInt(id uint32) (int64, bool) {
 	defer runtime.KeepAlive(t)
 	var out C.int64_t
-	if C.dexpp_apk_resolve_int(t.p(), C.uint32_t(id), &out) == 0 {
+	if C.dexpp_apk_resolve_int(t.p(), C.uint32_t(id), &out, nil) == 0 {
 		return 0, false
 	}
 	return int64(out), true
@@ -804,7 +849,7 @@ func (t *ResourceTable) IDOf(typ, entry string) (uint32, bool) {
 	defer C.free(unsafe.Pointer(ct))
 	defer C.free(unsafe.Pointer(ce))
 	var id C.uint32_t
-	if C.dexpp_apk_resource_id(t.p(), ct, ce, &id) == 0 {
+	if C.dexpp_apk_resource_id(t.p(), ct, ce, &id, nil) == 0 {
 		return 0, false
 	}
 	return uint32(id), true
@@ -813,15 +858,21 @@ func (t *ResourceTable) IDOf(typ, entry string) (uint32, bool) {
 // ResolveString returns the value of a string resource, through the resource
 // table. Use it for a manifest attribute that refers to a resource, such as
 // android:label="@string/app_name". The bool is false when the APK has no
-// resource table, or the id is not a string resource.
-func (a *Apk) ResolveString(id uint32) (string, bool) {
+// resource table, or the id is not a string resource; the error is then nil.
+// It fails with CodeInvalidAPK when the APK has a resource table that cannot
+// be decoded, as Resources does.
+func (a *Apk) ResolveString(id uint32) (string, bool, error) {
 	defer runtime.KeepAlive(a)
 	var out C.DexppText
-	if C.dexpp_apk_resolve_string(a.p(), C.uint32_t(id), &out) == 0 {
-		return "", false
+	var cerr *C.DexppError
+	if C.dexpp_apk_resolve_string(a.p(), C.uint32_t(id), &out, &cerr) == 0 {
+		if cerr != nil {
+			return "", false, goError(cerr)
+		}
+		return "", false, nil
 	}
 	defer C.dexpp_text_clear(&out)
-	return goText(out), true
+	return goText(out), true, nil
 }
 
 // ---- Signing ------------------------------------------------------------- //

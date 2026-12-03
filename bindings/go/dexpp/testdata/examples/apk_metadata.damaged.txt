@@ -1,0 +1,2 @@
+has a resource table: false
+ErrInvalidAPK: app.apk: AndroidManifest.xml: document has no root element

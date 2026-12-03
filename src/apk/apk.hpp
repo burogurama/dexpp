@@ -70,18 +70,57 @@ class Apk
     std::optional<std::vector<uint8_t>> read(std::string_view name) const;
 
     /** The decoded AndroidManifest.xml.  Parsed once on first call and cached.
-     *  nullptr if the APK has no manifest or it fails to decode.  Attributes
+     *  nullptr if the APK has no manifest, and also if it has one that cannot
+     *  be decoded; manifest_error() tells the two cases apart.  Attributes
      *  given as resource references are resolved through resources() (see
-     *  manifest.hpp). */
+     *  manifest.hpp).  When the resource table cannot be decoded, the
+     *  manifest is still returned and those attributes read as unknown;
+     *  resources_error() then holds the reason. */
     const Manifest *manifest() const;
 
+    /** Why manifest() is nullptr although the archive has an
+     *  AndroidManifest.xml entry.  nullopt when the manifest decoded, and
+     *  also when the archive has no such entry: a missing manifest is not an
+     *  error.  So:
+     *  - manifest() not null: the manifest; no error.
+     *  - manifest() null, no error: the APK has no AndroidManifest.xml.
+     *  - manifest() null, an error: the entry is there but cannot be used.
+     *
+     *  The code of the error says what failed:
+     *  - InvalidApk: the entry cannot be extracted (a damaged entry, or a
+     *    compression method dexpp does not read).
+     *  - InvalidXml: the entry is not a binary XML document, or is too
+     *    damaged to read.
+     *
+     *  The message starts with the path given to open() or the label given
+     *  to from_buffer().  When the archive lists the name more than once, the
+     *  first entry counts, as for read().  Computed once, together with the
+     *  manifest, and cached. */
+    std::optional<Error> manifest_error() const;
+
     /** The decoded resources.arsc table.  Parsed once on first call and cached.
-     *  nullptr if the APK has no resource table or it fails to decode. */
+     *  nullptr if the APK has no resource table, and also if it has one that
+     *  cannot be decoded; resources_error() tells the two cases apart. */
     const ResourceTable *resources() const;
+
+    /** Why resources() is nullptr although the archive has a resources.arsc
+     *  entry.  nullopt when the table decoded, and also when the archive has
+     *  no such entry: a missing table is not an error.  It works like
+     *  manifest_error(), with these codes:
+     *  - InvalidApk: the entry cannot be extracted (a damaged entry, or a
+     *    compression method dexpp does not read).
+     *  - InvalidResources: the entry is not a resource table, or is too
+     *    damaged to read.
+     *
+     *  The message starts with the path given to open() or the label given
+     *  to from_buffer().  Computed once, together with the table, and
+     *  cached. */
+    std::optional<Error> resources_error() const;
 
     /** Convenience: resolve a resource reference id (e.g. the value of
      *  android:label="@string/app_name") to its string, via resources().
-     *  nullopt if there is no resource table or the id is not a string. */
+     *  nullopt if there is no resource table, if the table cannot be decoded
+     *  (resources_error() tells), or if the id is not a string. */
     std::optional<std::string_view> resolve_string(uint32_t reference_id) const;
 
     /** Signing schemes and certificates.  Identification only — digests and

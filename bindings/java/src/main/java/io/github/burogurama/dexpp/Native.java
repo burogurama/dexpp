@@ -1719,22 +1719,22 @@ final class Native {
     }
 
     private static final MethodHandle dexpp_apk_package =
-            downcall("dexpp_apk_package", ADDRESS, ADDRESS);
+            downcall("dexpp_apk_package", ADDRESS, ADDRESS, ADDRESS);
 
-    static MemorySegment dexpp_apk_package(MemorySegment apk) {
+    static MemorySegment dexpp_apk_package(MemorySegment apk, MemorySegment err) {
         try {
-            return (MemorySegment) dexpp_apk_package.invokeExact(apk);
+            return (MemorySegment) dexpp_apk_package.invokeExact(apk, err);
         } catch (Throwable t) {
             throw failure(t);
         }
     }
 
     private static final MethodHandle dexpp_apk_manifest =
-            downcall("dexpp_apk_manifest", JAVA_INT, ADDRESS, ADDRESS);
+            downcall("dexpp_apk_manifest", JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
 
-    static int dexpp_apk_manifest(MemorySegment apk, MemorySegment out) {
+    static int dexpp_apk_manifest(MemorySegment apk, MemorySegment out, MemorySegment err) {
         try {
-            return (int) dexpp_apk_manifest.invokeExact(apk, out);
+            return (int) dexpp_apk_manifest.invokeExact(apk, out, err);
         } catch (Throwable t) {
             throw failure(t);
         }
@@ -1752,33 +1752,34 @@ final class Native {
     }
 
     private static final MethodHandle dexpp_apk_has_resources =
-            downcall("dexpp_apk_has_resources", JAVA_INT, ADDRESS);
+            downcall("dexpp_apk_has_resources", JAVA_INT, ADDRESS, ADDRESS);
 
-    static int dexpp_apk_has_resources(MemorySegment apk) {
+    static int dexpp_apk_has_resources(MemorySegment apk, MemorySegment err) {
         try {
-            return (int) dexpp_apk_has_resources.invokeExact(apk);
+            return (int) dexpp_apk_has_resources.invokeExact(apk, err);
         } catch (Throwable t) {
             throw failure(t);
         }
     }
 
     private static final MethodHandle dexpp_apk_resources_empty =
-            downcall("dexpp_apk_resources_empty", JAVA_INT, ADDRESS);
+            downcall("dexpp_apk_resources_empty", JAVA_INT, ADDRESS, ADDRESS);
 
-    static int dexpp_apk_resources_empty(MemorySegment apk) {
+    static int dexpp_apk_resources_empty(MemorySegment apk, MemorySegment err) {
         try {
-            return (int) dexpp_apk_resources_empty.invokeExact(apk);
+            return (int) dexpp_apk_resources_empty.invokeExact(apk, err);
         } catch (Throwable t) {
             throw failure(t);
         }
     }
 
     private static final MethodHandle dexpp_apk_resource_name =
-            downcall("dexpp_apk_resource_name", JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+            downcall("dexpp_apk_resource_name", JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
 
-    static int dexpp_apk_resource_name(MemorySegment apk, int id, MemorySegment out) {
+    static int dexpp_apk_resource_name(
+            MemorySegment apk, int id, MemorySegment out, MemorySegment err) {
         try {
-            return (int) dexpp_apk_resource_name.invokeExact(apk, id, out);
+            return (int) dexpp_apk_resource_name.invokeExact(apk, id, out, err);
         } catch (Throwable t) {
             throw failure(t);
         }
@@ -1796,23 +1797,24 @@ final class Native {
     }
 
     private static final MethodHandle dexpp_apk_resolve_string =
-            downcall("dexpp_apk_resolve_string", JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+            downcall("dexpp_apk_resolve_string", JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
 
-    static int dexpp_apk_resolve_string(MemorySegment apk, int id, MemorySegment out) {
+    static int dexpp_apk_resolve_string(
+            MemorySegment apk, int id, MemorySegment out, MemorySegment err) {
         try {
-            return (int) dexpp_apk_resolve_string.invokeExact(apk, id, out);
+            return (int) dexpp_apk_resolve_string.invokeExact(apk, id, out, err);
         } catch (Throwable t) {
             throw failure(t);
         }
     }
 
     private static final MethodHandle dexpp_apk_resource_values =
-            downcall("dexpp_apk_resource_values", ADDRESS, ADDRESS, JAVA_INT, ADDRESS);
+            downcall("dexpp_apk_resource_values", ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
 
     static MemorySegment dexpp_apk_resource_values(
-            MemorySegment apk, int id, MemorySegment count) {
+            MemorySegment apk, int id, MemorySegment count, MemorySegment err) {
         try {
-            return (MemorySegment) dexpp_apk_resource_values.invokeExact(apk, id, count);
+            return (MemorySegment) dexpp_apk_resource_values.invokeExact(apk, id, count, err);
         } catch (Throwable t) {
             throw failure(t);
         }
@@ -1830,34 +1832,41 @@ final class Native {
     }
 
     private static final MethodHandle dexpp_apk_resolve_bool =
-            downcall("dexpp_apk_resolve_bool", JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+            downcall("dexpp_apk_resolve_bool", JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
 
-    static int dexpp_apk_resolve_bool(MemorySegment apk, int id, MemorySegment out) {
+    static int dexpp_apk_resolve_bool(
+            MemorySegment apk, int id, MemorySegment out, MemorySegment err) {
         try {
-            return (int) dexpp_apk_resolve_bool.invokeExact(apk, id, out);
+            return (int) dexpp_apk_resolve_bool.invokeExact(apk, id, out, err);
         } catch (Throwable t) {
             throw failure(t);
         }
     }
 
     private static final MethodHandle dexpp_apk_resolve_int =
-            downcall("dexpp_apk_resolve_int", JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+            downcall("dexpp_apk_resolve_int", JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
 
-    static int dexpp_apk_resolve_int(MemorySegment apk, int id, MemorySegment out) {
+    static int dexpp_apk_resolve_int(
+            MemorySegment apk, int id, MemorySegment out, MemorySegment err) {
         try {
-            return (int) dexpp_apk_resolve_int.invokeExact(apk, id, out);
+            return (int) dexpp_apk_resolve_int.invokeExact(apk, id, out, err);
         } catch (Throwable t) {
             throw failure(t);
         }
     }
 
     private static final MethodHandle dexpp_apk_resource_id =
-            downcall("dexpp_apk_resource_id", JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS);
+            downcall(
+                    "dexpp_apk_resource_id", JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS);
 
     static int dexpp_apk_resource_id(
-            MemorySegment apk, MemorySegment type, MemorySegment entry, MemorySegment out) {
+            MemorySegment apk,
+            MemorySegment type,
+            MemorySegment entry,
+            MemorySegment out,
+            MemorySegment err) {
         try {
-            return (int) dexpp_apk_resource_id.invokeExact(apk, type, entry, out);
+            return (int) dexpp_apk_resource_id.invokeExact(apk, type, entry, out, err);
         } catch (Throwable t) {
             throw failure(t);
         }

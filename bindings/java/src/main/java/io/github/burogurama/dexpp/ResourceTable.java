@@ -18,7 +18,8 @@ import java.util.OptionalLong;
  * resource to the end, for up to 20 steps as Android does.
  *
  * <p>It reads through the {@link Apk} it came from, so that APK must stay open while the table is
- * used.
+ * used. A table exists only when the APK's {@code resources.arsc} decoded (see {@link
+ * Apk#resources()}), so its methods do not fail.
  */
 public final class ResourceTable {
     private final Apk apk;
@@ -33,7 +34,7 @@ public final class ResourceTable {
      * @return true for an empty table
      */
     public boolean isEmpty() {
-        return apk.handle().callBoolean(a -> Native.dexpp_apk_resources_empty(a) != 0);
+        return apk.handle().callBoolean(a -> Native.dexpp_apk_resources_empty(a, MemorySegment.NULL) != 0);
     }
 
     /**
@@ -47,7 +48,7 @@ public final class ResourceTable {
                 .call(a -> {
                     try (Arena arena = Arena.ofConfined()) {
                         MemorySegment out = arena.allocate(Layouts.ResourceName.LAYOUT);
-                        if (Native.dexpp_apk_resource_name(a, id, out) == 0) {
+                        if (Native.dexpp_apk_resource_name(a, id, out, MemorySegment.NULL) == 0) {
                             return Optional.empty();
                         }
                         try {
@@ -75,7 +76,7 @@ public final class ResourceTable {
     public List<ResourceValue> values(int id) {
         return apk.handle()
                 .call(a -> Mem.take(
-                        (arena, count) -> Native.dexpp_apk_resource_values(a, id, count),
+                        (arena, count) -> Native.dexpp_apk_resource_values(a, id, count, MemorySegment.NULL),
                         Layouts.ResourceValue.LAYOUT,
                         (m, b) -> {
                             long string = b + Layouts.ResourceValue.STRING;
@@ -119,7 +120,7 @@ public final class ResourceTable {
                 .call(a -> {
                     try (Arena arena = Arena.ofConfined()) {
                         MemorySegment out = arena.allocate(JAVA_INT);
-                        if (Native.dexpp_apk_resolve_bool(a, id, out) == 0) {
+                        if (Native.dexpp_apk_resolve_bool(a, id, out, MemorySegment.NULL) == 0) {
                             return Optional.empty();
                         }
                         return Optional.of(out.get(JAVA_INT, 0) != 0);
@@ -139,7 +140,7 @@ public final class ResourceTable {
                 .call(a -> {
                     try (Arena arena = Arena.ofConfined()) {
                         MemorySegment out = arena.allocate(JAVA_LONG);
-                        if (Native.dexpp_apk_resolve_int(a, id, out) == 0) {
+                        if (Native.dexpp_apk_resolve_int(a, id, out, MemorySegment.NULL) == 0) {
                             return OptionalLong.empty();
                         }
                         return OptionalLong.of(out.get(JAVA_LONG, 0));
@@ -161,7 +162,11 @@ public final class ResourceTable {
                     try (Arena arena = Arena.ofConfined()) {
                         MemorySegment out = arena.allocate(JAVA_INT);
                         if (Native.dexpp_apk_resource_id(
-                                        a, Mem.cString(arena, type), Mem.cString(arena, entry), out)
+                                        a,
+                                        Mem.cString(arena, type),
+                                        Mem.cString(arena, entry),
+                                        out,
+                                        MemorySegment.NULL)
                                 == 0) {
                             return OptionalInt.empty();
                         }

@@ -70,3 +70,5 @@ sha256 6c9647205d1ae141f9104587153cb1c71c5da9251335da1a1977de500c6ef599
 com.example.dexpp
 classes: ['LTestDex;']
 InvalidApkError: upload.apk: buffer too small to be a ZIP archive
+has a resource table: False
+InvalidApkError: app.apk: AndroidManifest.xml: document has no root element

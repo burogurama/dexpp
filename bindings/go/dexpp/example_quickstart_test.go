@@ -20,7 +20,10 @@ func ExampleApk_Analysis() {
 	defer apk.Close()
 
 	// Package metadata comes from the manifest. ok is false when the APK has none.
-	manifest, ok := apk.Manifest()
+	manifest, ok, err := apk.Manifest()
+	if err != nil {
+		log.Fatal(err)
+	}
 	if !ok {
 		log.Fatal("no manifest")
 	}

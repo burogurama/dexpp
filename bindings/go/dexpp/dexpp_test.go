@@ -669,7 +669,7 @@ func TestClosedAndNilHandlesPanic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resources := apk.Resources()
+	resources, _ := apk.Resources()
 	model := NewModel(35)
 
 	for _, h := range []interface{ Close() }{cls, method, field, ref, graph, hierarchy, xrefs, apk, model} {

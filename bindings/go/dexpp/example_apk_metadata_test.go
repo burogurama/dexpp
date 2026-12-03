@@ -20,7 +20,10 @@ func openManifest(path string) (*dexpp.Apk, dexpp.Manifest) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	manifest, ok := apk.Manifest()
+	manifest, ok, err := apk.Manifest()
+	if err != nil {
+		log.Fatal(err)
+	}
 	if !ok {
 		log.Fatal("no manifest in ", path)
 	}
@@ -35,7 +38,10 @@ func ExampleApk_Manifest() {
 		log.Fatal(err)
 	}
 	defer apk.Close()
-	manifest, ok := apk.Manifest()
+	manifest, ok, err := apk.Manifest()
+	if err != nil {
+		log.Fatal(err)
+	}
 	if !ok {
 		log.Fatal("no manifest")
 	}
@@ -101,7 +107,10 @@ func ExampleComponent_reachable() {
 		log.Fatal(err)
 	}
 	defer guardedAPK.Close()
-	guarded, ok := guardedAPK.Manifest()
+	guarded, ok, err := guardedAPK.Manifest()
+	if err != nil {
+		log.Fatal(err)
+	}
 	if !ok {
 		log.Fatal("no manifest")
 	}
@@ -270,7 +279,10 @@ func ExampleApk_Resources() {
 	defer apk.Close()
 
 	// --8<-- [start:resources]
-	table := apk.Resources()
+	table, err := apk.Resources()
+	if err != nil {
+		log.Fatal(err)
+	}
 	if table == nil {
 		log.Fatal("no resource table")
 	}
@@ -286,7 +298,11 @@ func ExampleApk_Resources() {
 
 	fmt.Printf("%#x %s %s %s\n", appName, name.Package, name.Type, name.Entry)
 	fmt.Println(table.ResolveString(appName))
-	fmt.Println(apk.ResolveString(appName))
+	label, ok, err := apk.ResolveString(appName)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(label, ok)
 	// --8<-- [end:resources]
 
 	// Output:
@@ -300,7 +316,10 @@ func ExampleResourceTable_Values() {
 	// --8<-- [start:variants]
 	refsAPK, refs := openManifest("../../../tests/data/refs.apk")
 	defer refsAPK.Close()
-	refsTable := refsAPK.Resources()
+	refsTable, err := refsAPK.Resources()
+	if err != nil {
+		log.Fatal(err)
+	}
 	if refsTable == nil {
 		log.Fatal("no resource table")
 	}
@@ -456,7 +475,11 @@ func ExampleOpenAPKBytes() {
 		log.Fatal(err)
 	}
 	defer inMemory.Close()
-	if pkg, ok := inMemory.Package(); ok {
+	pkg, ok, err := inMemory.Package()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if ok {
 		fmt.Println(pkg)
 	}
 
@@ -483,4 +506,39 @@ func ExampleOpenAPKBytes() {
 	// com.example.dexpp
 	// classes: [LTestDex;]
 	// ErrInvalidAPK: upload.apk: buffer too small to be a ZIP archive
+}
+
+// Tell an APK without a resource table from an APK whose manifest cannot be
+// decoded.
+func ExampleApk_Manifest_damaged() {
+	// --8<-- [start:damaged]
+	// app.apk holds a few bytes of text under the name AndroidManifest.xml,
+	// and it has no resources.arsc.
+	damagedData, err := os.ReadFile("../../../tests/data/app.apk")
+	if err != nil {
+		log.Fatal(err)
+	}
+	damaged, err := dexpp.OpenAPKBytes(damagedData, "app.apk")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer damaged.Close()
+
+	// No resource table in the archive: no value, and no error.
+	damagedTable, err := damaged.Resources()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("has a resource table:", damagedTable != nil)
+
+	// A manifest that is there but cannot be decoded: an error.
+	_, _, err = damaged.Manifest()
+	if errors.Is(err, dexpp.ErrInvalidAPK) {
+		fmt.Println("ErrInvalidAPK:", err)
+	}
+	// --8<-- [end:damaged]
+
+	// Output:
+	// has a resource table: false
+	// ErrInvalidAPK: app.apk: AndroidManifest.xml: document has no root element
 }

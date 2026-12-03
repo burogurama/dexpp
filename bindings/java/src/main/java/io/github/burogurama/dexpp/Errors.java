@@ -27,6 +27,14 @@ final class Errors {
     }
 
     /**
+     * Tells whether a call stored an error in its slot. Some calls return "nothing" (0 or NULL)
+     * both when there is nothing to return and when they fail; the slot tells the two apart.
+     */
+    static boolean isSet(MemorySegment slot) {
+        return !Mem.isNull(slot.get(ADDRESS, 0));
+    }
+
+    /**
      * The exception for a failed call that takes file paths. A problem with a file is returned as
      * an {@link IOException} for the caller to throw; every other error is thrown here as a {@link
      * DexppException}.

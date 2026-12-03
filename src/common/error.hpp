@@ -37,11 +37,12 @@ enum class ErrorCode : uint8_t {
     PoolOverflow,
     /** A model uses a feature that its DEX version does not have. */
     VersionTooLow,
-    /** Not an Android binary XML document, or a damaged one
-     *  (axml::parse). */
+    /** Not an Android binary XML document, or a damaged one (axml::parse,
+     *  and apk::Apk::manifest_error() for an APK's manifest). */
     InvalidXml,
     /** Not a compiled resource table (resources.arsc), or a damaged one
-     *  (apk::ResourceTable::parse). */
+     *  (apk::ResourceTable::parse, and apk::Apk::resources_error() for an
+     *  APK's table). */
     InvalidResources,
 };
 

@@ -173,3 +173,21 @@ try:
 except dexpp.InvalidApkError as error:
     print("InvalidApkError:", error)
 # --8<-- [end:memory]
+
+# --8<-- [start:damaged]
+# app.apk holds a few bytes of text under the name AndroidManifest.xml, and it
+# has no resources.arsc.
+with open("tests/data/app.apk", "rb") as file:
+    damaged_data: bytes = file.read()
+damaged: dexpp.Apk = dexpp.Apk.from_bytes(damaged_data, label="app.apk")
+
+# No resource table in the archive: no value, and no error.
+damaged_table: dexpp.ResourceTable | None = damaged.resources
+print("has a resource table:", damaged_table is not None)
+
+# A manifest that is there but cannot be decoded: an error.
+try:
+    print(damaged.manifest)
+except dexpp.InvalidApkError as error:
+    print("InvalidApkError:", error)
+# --8<-- [end:damaged]
