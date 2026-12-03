@@ -285,6 +285,73 @@ TEST(ModelBuild, PackedSwitchGapsFallThrough)
     EXPECT_EQ(reread(bytes), dex); // the gap reads back as no case
 }
 
+TEST(ModelBuild, NopBeforeAPayloadKeepsWhatFollowsIt)
+{
+    // The code ends with a nop at an odd address, so the switch payload starts
+    // right after it, with no padding in between.  A debug marker or the end
+    // of a try range placed after that nop has the payload's address.  The
+    // reader must not take the nop for alignment padding then: without the
+    // nop the marker or the try end moves one code unit back, and the next
+    // write gives other bytes.
+    MethodId call{"LT;", "m", "()V"};
+    {
+        Dex dex = with_code({}, 1);
+        Code &code = *dex.classes[0].methods[0].code;
+        Label a = code.new_label();
+        // The nop is at 5 and the payload at 6.
+        code.items = {LineNumber{5},      Insn{Switch{0, {{1, a}}}},
+                      Insn{ReturnVoid{}}, a,
+                      Insn{ReturnVoid{}}, Insn{Nop{}},
+                      LineNumber{7}};
+        auto bytes = write_ok(dex);
+        auto insns = written_code(bytes, "LT;", "m").insns;
+        ASSERT_GT(insns.size(), 6u);
+        EXPECT_EQ(insns[5], 0x0000);
+        EXPECT_EQ(insns[6], dex::raw::PACKED_SWITCH_PAYLOAD);
+        Dex back = reread(bytes);
+        EXPECT_EQ(back, dex);
+        EXPECT_EQ(write_ok(back), bytes);
+    }
+    {
+        Dex dex = with_code({}, 1);
+        Code &code = *dex.classes[0].methods[0].code;
+        Label handler = code.new_label(), start = code.new_label(), end = code.new_label();
+        code.items = {Insn{Switch{0, {{1, handler}}}},
+                      Insn{Const{0, 0}},
+                      Insn{ReturnVoid{}},
+                      handler,
+                      Insn{MoveException{0}},
+                      Insn{ReturnVoid{}},
+                      start,
+                      Insn{Invoke{Invoke::Kind::Static, {}, call}},
+                      Insn{ReturnVoid{}},
+                      Insn{Nop{}}, // at 11; the payload is at 12
+                      end};
+        code.tries = {TryRange{start, end, {}, handler}};
+        auto bytes = write_ok(dex);
+        auto ci = written_code(bytes, "LT;", "m");
+        ASSERT_EQ(ci.tries.size(), 1u);
+        EXPECT_EQ(ci.tries[0].start_addr, 7u);
+        EXPECT_EQ(ci.tries[0].insn_count, 5u); // up to the payload at 12
+        Dex back = reread(bytes);
+        EXPECT_EQ(back, dex);
+        EXPECT_EQ(write_ok(back), bytes);
+    }
+    {
+        // Nothing follows the nop: the file cannot tell it from padding, so it
+        // reads back as padding.  The bytes stay the same.
+        Dex dex = with_code({}, 1);
+        Code &code = *dex.classes[0].methods[0].code;
+        Label a = code.new_label();
+        code.items = {Insn{Switch{0, {{1, a}}}}, Insn{ReturnVoid{}}, a, Insn{ReturnVoid{}},
+                      Insn{Nop{}}};
+        auto bytes = write_ok(dex);
+        Dex back = reread(bytes);
+        EXPECT_EQ(back.classes[0].methods[0].code->items.size(), code.items.size() - 1);
+        EXPECT_EQ(write_ok(back), bytes);
+    }
+}
+
 TEST(ModelBuild, FillArrayDataRoundTrips)
 {
     Dex dex =

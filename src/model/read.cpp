@@ -616,7 +616,17 @@ Code Reader::read_code(uint32_t code_off)
 
     // Pass 3: the items.  A label or debug event belongs to the next
     // instruction at or after its address; the alignment nop in front of a
-    // payload is padding, not an instruction.
+    // payload is padding, not an instruction.  A nop in front of a payload is
+    // kept all the same when a label or a debug event has the payload's
+    // address: that one comes after the nop, and without the nop it would
+    // move one code unit back.
+    auto follows = [&](uint32_t nop) {
+        if (labels.contains(nop + 1))
+            return true;
+        auto event =
+            std::ranges::lower_bound(events, nop + 1, {}, &std::pair<uint32_t, Item>::first);
+        return event != events.end() && event->first == nop + 1;
+    };
     auto next_label = labels.begin();
     auto next_event = events.begin();
     auto emit_upto = [&](uint32_t address) {
@@ -633,7 +643,7 @@ Code Reader::read_code(uint32_t code_off)
     for (std::size_t i = 0; i < decoded.size(); ++i) {
         const uint32_t pos = starts[i];
         const raw::InsnFields &f = decoded[i];
-        if (f.opcode == 0x00 && payloads.contains(pos + 1))
+        if (f.opcode == 0x00 && payloads.contains(pos + 1) && !follows(pos))
             continue; // padding: the next instruction boundary takes its labels
         emit_upto(pos);
         code.items.emplace_back(convert(f, pos, insns, labels));

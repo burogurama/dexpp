@@ -259,6 +259,19 @@
   loads plugins links it, together with each of its plugins, so the process
   holds one copy of dex++ instead of one per plugin.
 
+### Fixes
+
+- Editable model: reading a file could move a line number, another debug
+  marker or the end of a try range one code unit back. It happened when a
+  method's code ended with a `nop` at an odd address, right before a switch
+  or array payload, and the marker or the end of the try range came after
+  that `nop`. `read()` took the `nop` for the padding that aligns a payload
+  and dropped it, so what came after it moved back, and writing the model
+  again gave other bytes than the file it was read from (in the debug
+  information or in the length of the try range). `read()` now keeps a `nop`
+  in front of a payload when a debug marker or the end of a try range has the
+  payload's address. The fuzzer found it.
+
 ## 0.3.1
 
 ### APK from memory
