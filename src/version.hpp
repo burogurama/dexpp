@@ -7,6 +7,6 @@
  *  metadata, so a release bumps only these lines. */
 
 #define DEXPP_VERSION_MAJOR 0
-#define DEXPP_VERSION_MINOR 3
-#define DEXPP_VERSION_PATCH 1
-#define DEXPP_VERSION "0.3.1"
+#define DEXPP_VERSION_MINOR 4
+#define DEXPP_VERSION_PATCH 0
+#define DEXPP_VERSION "0.4.0"
