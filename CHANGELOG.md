@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Build
+
+- CI now builds the shared C++ library (`DEXPP_BUILD_SHARED`) on Linux with
+  GCC and Clang, on macOS and on Windows. When the option is on, the C++
+  examples of the documentation are also linked against the shared library
+  (`example_*_shared`) and run by ctest.
+
 ## 0.4.0
 
 ### Exported providers, path permissions and activity aliases

@@ -289,6 +289,15 @@ if(DEXPP_BUILD_TESTS)
         target_compile_options(example_${example_name} PRIVATE ${DEXPP_WARNING_FLAGS})
         add_test(NAME example_${example_name} COMMAND example_${example_name}
                  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        # The same programs linked against the shared C++ library, when it is
+        # built: they prove that a program can link it and run with it.
+        if(DEXPP_BUILD_SHARED)
+            add_executable(example_${example_name}_shared ${example_source})
+            target_link_libraries(example_${example_name}_shared PRIVATE dexpp::shared)
+            target_compile_options(example_${example_name}_shared PRIVATE ${DEXPP_WARNING_FLAGS})
+            add_test(NAME example_${example_name}_shared COMMAND example_${example_name}_shared
+                     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        endif()
     endforeach()
 endif()
 

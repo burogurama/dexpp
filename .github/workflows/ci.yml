@@ -45,9 +45,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ${{ matrix.cxx }}
       # DEXPP_WERROR: a compiler warning in the project's own sources (library,
       # C shim, tests) fails the build, under both compilers.  The shared C
-      # library is built too, so both compilers check it.
+      # library and the shared C++ library are built too, so both compilers
+      # check them.  With DEXPP_BUILD_SHARED the documentation's C++ examples
+      # are also linked against the shared C++ library and run by ctest.
       - name: Configure
-        run: cmake -S . -B build -DDEXPP_WERROR=ON -DDEXPP_BUILD_C_SHARED=ON
+        run: >
+          cmake -S . -B build -DDEXPP_WERROR=ON -DDEXPP_BUILD_C_SHARED=ON
+          -DDEXPP_BUILD_SHARED=ON
       - name: Build
         run: cmake --build build -j
       - name: Test
@@ -73,8 +77,11 @@ jobs:
             os: windows-2025
     steps:
       - uses: actions/checkout@v7
+      # DEXPP_BUILD_SHARED: the shared C++ library (libdexpp.dylib, dexpp.dll)
+      # is built here too, and ctest runs the documentation's C++ examples
+      # linked against it.
       - name: Configure
-        run: cmake -S . -B build -DDEXPP_WERROR=ON
+        run: cmake -S . -B build -DDEXPP_WERROR=ON -DDEXPP_BUILD_SHARED=ON
       - name: Build
         run: cmake --build build -j --config Debug
       - name: Test
