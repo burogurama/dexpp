@@ -18,8 +18,8 @@ organized. Every class and function is listed in the
     - Windows: MSVC from Visual Studio 2022 or newer.
 - CMake 3.18 or newer.
 
-CI builds and tests the library on Linux x86_64 (GCC and Clang), macOS
-(Apple Silicon and Intel) and Windows x64 (MSVC).
+CI builds and tests the library on Linux x86_64 (GCC and Clang), Linux arm64
+(GCC), macOS (Apple Silicon and Intel) and Windows x64 (MSVC).
 
 ## Add it to a CMake project
 

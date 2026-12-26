@@ -8,12 +8,13 @@ dexpp needs **Python 3.10 or newer**.
 pip install dexpp
 ```
 
-PyPI has prebuilt wheels for CPython 3.10, 3.11, 3.12, 3.13 and 3.14, for each
-of these systems:
+PyPI has prebuilt wheels for CPython 3.10, 3.11, 3.12, 3.13, 3.14 and 3.15, for
+each of these systems:
 
 | System | Wheels |
 | ------ | ------ |
 | Linux x86_64 | glibc 2.28 or newer, and musl |
+| Linux arm64 (aarch64) | glibc 2.28 or newer, and musl |
 | macOS 14 or newer | Apple Silicon (arm64) and Intel (x86_64), one wheel each |
 | Windows | x64 |
 

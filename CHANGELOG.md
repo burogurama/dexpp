@@ -60,6 +60,17 @@ more than once, the first entry counts, as before.
   examples of the documentation are also linked against the shared library
   (`example_*_shared`) and run by ctest.
 
+### Packaging
+
+- Releases now publish wheels for CPython 3.15, next to 3.10, 3.11, 3.12, 3.13
+  and 3.14, on every platform.
+- Releases now publish wheels for Linux arm64 (aarch64), for glibc 2.28 or
+  newer and for musl. Before, `pip install dexpp` built dexpp from the source
+  distribution there, which needs a C++23 compiler. This concerns ARM servers
+  and Linux containers on a Mac with Apple Silicon.
+- CI builds and tests the library on Linux arm64 too, and runs the Python tests
+  on 3.10 and 3.15, the oldest and the newest supported version.
+
 ## 0.4.0
 
 ### Exported providers, path permissions and activity aliases

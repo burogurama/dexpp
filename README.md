@@ -37,9 +37,9 @@ dexpp needs Python 3.10 or newer.
 pip install dexpp
 ```
 
-PyPI has prebuilt wheels for CPython 3.10, 3.11, 3.12, 3.13 and 3.14 on Linux
-x86_64 (glibc 2.28+ and musl), macOS 14 or newer (Apple Silicon and Intel) and
-Windows x64. The same wheels are attached to each
+PyPI has prebuilt wheels for CPython 3.10, 3.11, 3.12, 3.13, 3.14 and 3.15 on
+Linux x86_64 and arm64 (glibc 2.28+ and musl), macOS 14 or newer (Apple Silicon
+and Intel) and Windows x64. The same wheels are attached to each
 [GitHub release](https://github.com/burogurama/dexpp/releases).
 
 On other platforms and Python versions, pip builds dexpp from the source
@@ -126,8 +126,8 @@ model itself.
   cd bindings/java && mvn verify     # builds the jar and runs the tests
   ```
 
-The library, its tests and the Python module are built and tested on Linux,
-macOS (Apple Silicon and Intel) and Windows x64.
+The library, its tests and the Python module are built and tested on Linux
+(x86_64 and arm64), macOS (Apple Silicon and Intel) and Windows x64.
 
 ## Layout
 
