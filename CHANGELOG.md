@@ -65,9 +65,11 @@ more than once, the first entry counts, as before.
 - Releases now publish wheels for CPython 3.15, next to 3.10, 3.11, 3.12, 3.13
   and 3.14, on every platform.
 - Releases now publish wheels for Linux arm64 (aarch64), for glibc 2.28 or
-  newer and for musl. Before, `pip install dexpp` built dexpp from the source
-  distribution there, which needs a C++23 compiler. This concerns ARM servers
-  and Linux containers on a Mac with Apple Silicon.
+  newer and for musl. This concerns ARM servers and Linux containers on a Mac
+  with Apple Silicon.
+- dexpp now builds on Linux arm64. Before, the build failed there, also for
+  `pip install dexpp`: libdeflate was compiled as strict C11, and its arm64 code
+  needs the compiler's extensions.
 - CI builds and tests the library on Linux arm64 too, and runs the Python tests
   on 3.10 and 3.15, the oldest and the newest supported version.
 

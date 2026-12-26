@@ -144,8 +144,10 @@ add_library(dexpp_core STATIC
 
 target_include_directories(dexpp_core PUBLIC src)
 target_include_directories(dexpp_core PRIVATE ${libdeflate_SOURCE_DIR})
-# libdeflate is C11 (its C files are the only C sources in the project).
-set_target_properties(dexpp_core PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+# libdeflate is C11 with the compiler's extensions (its C files are the only C
+# sources in the project).  Strict C11 hides the POSIX names from the system
+# headers, and libdeflate's Linux arm64 code needs one of them, O_CLOEXEC.
+set_target_properties(dexpp_core PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
 # Required for linking into the Python shared module.
 set_target_properties(dexpp_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Since Visual Studio 2022 17.10, std::mutex has a constexpr constructor, and
@@ -173,7 +175,7 @@ if(DEXPP_BUILD_SHARED)
     set_target_properties(dexpp_shared PROPERTIES
         OUTPUT_NAME dexpp
         C_STANDARD 11
-        C_EXTENSIONS OFF
+        C_EXTENSIONS ON
         WINDOWS_EXPORT_ALL_SYMBOLS ON)
     if(MSVC)
         target_compile_definitions(dexpp_shared PUBLIC _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
