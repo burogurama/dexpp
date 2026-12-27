@@ -18,41 +18,11 @@
 #include "cfg.hpp"
 #include "class_hierarchy.hpp"
 #include "instruction.hpp"
+#include "raw/shared_bytes.hpp"
 #include "raw/types.hpp"
 #include "xrefs.hpp"
 
 namespace dex::detail {
-
-/** Owns a DEX file's bytes either as heap memory or a read-only file mapping.
- *
- *  Memory-mapped buffers let the OS page in only the regions an analysis
- *  actually touches (and evict them under pressure), so opening a large DEX
- *  costs address space, not resident memory.  Decompressed APK entries have
- *  no backing file and use the heap variant. */
-class ManagedBuffer
-{
-  public:
-    ManagedBuffer() = default;
-    explicit ManagedBuffer(std::vector<uint8_t> heap);
-    ~ManagedBuffer();
-
-    ManagedBuffer(const ManagedBuffer &) = delete;
-    ManagedBuffer &operator=(const ManagedBuffer &) = delete;
-    ManagedBuffer(ManagedBuffer &&other) noexcept;
-    ManagedBuffer &operator=(ManagedBuffer &&other) noexcept;
-
-    /** Map @p path read-only.  Returns nullopt if the file cannot be opened,
-     *  is empty, or mapping is unsupported — callers fall back to heap I/O. */
-    static std::optional<ManagedBuffer> map_file(const std::string &path);
-
-    std::span<const uint8_t> bytes() const { return {data_, size_}; }
-
-  private:
-    std::vector<uint8_t> heap_;
-    const uint8_t *data_ = nullptr;
-    std::size_t size_ = 0;
-    void *map_addr_ = nullptr; ///< non-null iff mmap-owned
-};
 
 /** Private implementation backing AnalysisContext.  Held via shared_ptr by both
  *  the AnalysisContext wrapper and every handle (Class / Method / Field / ClassRef)
@@ -64,7 +34,7 @@ struct AnalysisContextImpl : public std::enable_shared_from_this<AnalysisContext
 {
     struct DexSlot
     {
-        ManagedBuffer buffer;
+        raw::SharedBytes buffer;
         mutable std::mutex class_data_mutex;
         mutable std::unordered_map<uint32_t, raw::ClassDataItem> class_data_cache;
         mutable std::mutex code_item_mutex;
@@ -87,7 +57,7 @@ struct AnalysisContextImpl : public std::enable_shared_from_this<AnalysisContext
         mutable std::vector<uint32_t> class_def_by_type;
         mutable std::vector<std::pair<uint32_t, uint32_t>> class_def_by_bad_type;
 
-        explicit DexSlot(ManagedBuffer buf) : buffer(std::move(buf)) {}
+        explicit DexSlot(raw::SharedBytes buf) : buffer(std::move(buf)) {}
     };
 
     std::vector<raw::DexFile> dex_files_vec;
@@ -115,8 +85,9 @@ struct AnalysisContextImpl : public std::enable_shared_from_this<AnalysisContext
      *  so class_index lookups do not copy the descriptor. */
     struct DescriptorHash
     {
+        // Not noexcept, on purpose: see common/hash.hpp.
         using is_transparent = void;
-        std::size_t operator()(std::string_view s) const noexcept
+        std::size_t operator()(std::string_view s) const
         {
             return std::hash<std::string_view>{}(s);
         }

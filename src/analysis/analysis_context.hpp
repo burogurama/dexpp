@@ -19,6 +19,7 @@ namespace dex {
 
 namespace detail {
 struct AnalysisContextImpl;
+struct ApkLoader;
 } // namespace detail
 
 /** How an APK's DEX files are loaded by AnalysisContext::from_apk / from_apk_buffer
@@ -51,7 +52,12 @@ struct ApkLoadOptions
  *  Internally the context uses a shared_ptr to a private Impl, making copy cheap
  *  (shared ownership) and the object safe to return from factory functions by value.
  *  Handles obtained from this context keep their own shared_ptr to the Impl, so
- *  they remain valid even after every AnalysisContext wrapper has been destroyed. */
+ *  they remain valid even after every AnalysisContext wrapper has been destroyed.
+ *
+ *  On Linux and macOS a file given by path is mapped, not read into memory.  A DEX
+ *  file, or an APK that stores one without compression, must then not be changed or
+ *  cut short while the context or a handle is alive.  Deleting the file, or renaming
+ *  another one over it, is safe. */
 class AnalysisContext
 {
   public:
@@ -135,6 +141,8 @@ class AnalysisContext
     [[nodiscard]] const Xrefs &xrefs() const;
 
   private:
+    friend struct detail::ApkLoader;
+
     explicit AnalysisContext(std::shared_ptr<detail::AnalysisContextImpl> impl);
 
     std::shared_ptr<detail::AnalysisContextImpl> impl_;

@@ -40,13 +40,11 @@ struct WriteFailure
 // Pools
 // ===================================================================
 
+// The hash functions here are not noexcept, on purpose: see common/hash.hpp.
 struct StringHash
 {
     using is_transparent = void;
-    std::size_t operator()(std::string_view s) const noexcept
-    {
-        return std::hash<std::string_view>{}(s);
-    }
+    std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
 };
 
 using StringSet = std::unordered_set<std::string, StringHash, std::equal_to<>>;
@@ -101,7 +99,7 @@ MethodId canonical(const MethodId &m)
 
 struct MethodHandleHash
 {
-    std::size_t operator()(const MethodHandle &h) const noexcept
+    std::size_t operator()(const MethodHandle &h) const
     {
         std::size_t member = std::visit(
             [](const auto &m) {
@@ -1548,7 +1546,7 @@ CodeOut CodeEncoder::encode(const MethodDef &method, const Code &code, bool debu
 
 struct VectorHash
 {
-    template <class T> std::size_t operator()(const std::vector<T> &v) const noexcept
+    template <class T> std::size_t operator()(const std::vector<T> &v) const
     {
         std::size_t h = v.size();
         for (const T &x : v)

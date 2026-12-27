@@ -168,6 +168,9 @@ TEST(CodeScanTest, MatchesDecoderOnArbitraryCode)
         std::string where = "round " + std::to_string(round);
         invokes += expect_same_invokes(insns, where);
         refs += expect_same_refs(insns, where);
+        // The decoder counts the instructions first, to allocate once.
+        const std::vector<Instruction> decoded = decode_instructions(insns);
+        EXPECT_EQ(decoded.capacity(), decoded.size()) << where;
         if (HasFailure())
             break;
     }

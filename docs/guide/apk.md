@@ -71,8 +71,8 @@ A count of 0, the default, lets the library choose.
 The APK keeps the analysis it builds. The first call builds it, and a later
 call with the same thread count returns the same analysis, so its call graph
 and other structures are built only once. A call with a different thread
-count builds a second, separate analysis, which holds its own copy of the DEX
-files. Both give the same answers. So choose one thread count and use it
+count builds a second, separate analysis, which decompresses the DEX files
+again. Both give the same answers. So choose one thread count and use it
 everywhere in a program.
 
 ## The manifest

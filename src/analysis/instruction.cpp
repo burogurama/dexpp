@@ -284,9 +284,32 @@ bool is_terminator(const Instruction &insn)
         insn);
 }
 
+// The number of instructions decode_instructions() finds: the same walk, without
+// decoding.
+static std::size_t count_instructions(std::span<const uint16_t> insns)
+{
+    std::size_t count = 0;
+    uint32_t pos = 0;
+    while (pos < static_cast<uint32_t>(insns.size())) {
+        const uint16_t unit0 = insns[pos];
+        const uint8_t op = static_cast<uint8_t>(unit0 & 0xff);
+        if (op == 0x00 && (unit0 >> 8) != 0) {
+            pos += payload_size(insns, pos);
+            continue;
+        }
+        pos += raw::opcode_info(op).units;
+        ++count;
+    }
+    return count;
+}
+
 std::vector<Instruction> decode_instructions(std::span<const uint16_t> insns)
 {
+    // An instruction takes 48 bytes here, so a vector that grows step by step
+    // spends most of the time moving them, and keeps room for up to twice as
+    // many as there are.
     std::vector<Instruction> result;
+    result.reserve(count_instructions(insns));
     uint32_t pos = 0;
 
     while (pos < static_cast<uint32_t>(insns.size())) {

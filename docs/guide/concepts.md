@@ -116,6 +116,26 @@ app. Every later request returns the cached one.
   So keep a result, such as a method's instructions or the list of classes,
   when you need it more than once.
 
+## Do not change a file while it is in use
+
+On Linux and macOS, dex++ does not read an APK or a DEX file into memory when
+it opens it. It *maps* the file: the system loads a part of it only when that
+part is used. So a large APK opens fast and takes little memory.
+
+In return, the file must keep its content for as long as you use the APK
+object, the analysis, or anything that came from them. If a program writes
+into the file during that time, the results can be wrong. If it makes the file
+shorter, the system can stop your program (with the signal SIGBUS).
+
+- Deleting the file is safe. So is replacing it by renaming another file over
+  it. The old content stays available until the last object is gone.
+- If your program saves every app to the same path, delete the old file before
+  you write the new one.
+- Or open the bytes in memory instead. Then no file is involved. See
+  [Opening an APK from memory](apk.md#opening-an-apk-from-memory).
+
+On Windows, the whole file is read when it is opened.
+
 ## Resolved and external
 
 An app refers to many classes and methods it does not contain: the Android

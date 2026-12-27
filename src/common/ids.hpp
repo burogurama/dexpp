@@ -26,7 +26,7 @@ struct MethodId
 /** Hash functor for MethodId; suitable for std::unordered_map / std::unordered_set. */
 struct MethodIdHash
 {
-    std::size_t operator()(const MethodId &m) const noexcept;
+    std::size_t operator()(const MethodId &m) const; // not noexcept: see common/hash.hpp
 };
 
 /** Canonical, DEX-portable identity for a field reference.
@@ -46,7 +46,7 @@ struct FieldId
 /** Hash functor for FieldId; suitable for std::unordered_map / std::unordered_set. */
 struct FieldIdHash
 {
-    std::size_t operator()(const FieldId &f) const noexcept;
+    std::size_t operator()(const FieldId &f) const; // not noexcept: see common/hash.hpp
 };
 
 } // namespace dex

@@ -53,6 +53,20 @@ more than once, the first entry counts, as before.
 - The code analysis does not need either of them: `analysis()` works as
   before on such an APK.
 
+### Faster, with less memory
+
+- Opening an APK maps the file instead of reading it into memory, on Linux and
+  macOS. On an app of 275 MB, opening it and reading its manifest takes 10 ms
+  instead of 200 ms, and 21 MB of memory instead of 554 MB. An analysis uses a
+  DEX file that the APK stores without compression where it is, without a copy.
+  The file must not be changed while it is in use; deleting it is safe. The
+  analysis of a DEX file always worked this way. On Windows the file is still
+  read, now into one block of memory instead of two.
+- Decoding instructions takes about a third less time and memory, and building
+  control-flow graphs about a quarter less time. Threads that read different
+  methods of one DEX file no longer wait for each other.
+- Building the cross-references takes about a fifth less time.
+
 ### Build
 
 - CI now builds the shared C++ library (`DEXPP_BUILD_SHARED`) on Linux with

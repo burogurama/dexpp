@@ -504,8 +504,9 @@ class Renamer
 
     struct StringHash
     {
+        // Not noexcept, on purpose: see common/hash.hpp.
         using is_transparent = void;
-        std::size_t operator()(std::string_view s) const noexcept
+        std::size_t operator()(std::string_view s) const
         {
             return std::hash<std::string_view>{}(s);
         }

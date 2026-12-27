@@ -153,3 +153,34 @@ TEST(ThreadedStress, SameMethodCachesAreStableUnderContention)
         EXPECT_EQ(cfg_ptr[t], cfg_ptr[0]) << "cfg() reference not stable across threads";
     }
 }
+
+// Threads that ask for the same method at the same moment may both decode it,
+// but only one result is kept: every caller gets the same instructions and the
+// same graph, so views taken on different threads stay valid and equal.
+TEST(ThreadedStress, EveryThreadGetsTheSameInstructionsAndCfg)
+{
+    constexpr std::size_t kThreads = 8;
+    for (int round = 0; round < 20; ++round) {
+        auto ctx = AnalysisContext::from_dex("tests/data/shapes.dex");
+        ASSERT_TRUE(ctx.has_value()) << ctx.error().message;
+        std::vector<std::vector<const void *>> seen(kThreads);
+        std::latch start(kThreads);
+        {
+            detail::JoiningThreads threads;
+            for (std::size_t t = 0; t < kThreads; ++t)
+                threads.start([&, t] {
+                    start.arrive_and_wait();
+                    for (const Class &cls : ctx->classes())
+                        for (const Method &method : cls.methods()) {
+                            // The graph first on half of the threads.
+                            const void *cfg = t % 2 == 0 ? &method.cfg() : nullptr;
+                            seen[t].push_back(method.instructions().data());
+                            seen[t].push_back(cfg != nullptr ? cfg : &method.cfg());
+                        }
+                });
+        }
+        ASSERT_FALSE(seen[0].empty());
+        for (std::size_t t = 1; t < kThreads; ++t)
+            EXPECT_EQ(seen[t], seen[0]) << "thread " << t;
+    }
+}

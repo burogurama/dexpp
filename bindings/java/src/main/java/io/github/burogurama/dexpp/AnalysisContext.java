@@ -21,6 +21,9 @@ import java.util.Optional;
  * <p>It is a handle: {@link #close()} frees it, and a {@link java.lang.ref.Cleaner} frees it when
  * it is no longer used. Every handle that comes from it, such as a {@link DexClass}, keeps the
  * analysis alive, so it stays usable after the context is closed.
+ *
+ * <p>On Linux and macOS a file is mapped, not read into memory. So do not write into it while the
+ * context, or a handle from it, is in use. Deleting the file is safe.
  */
 public final class AnalysisContext implements AutoCloseable {
     private final NativeHandle handle;

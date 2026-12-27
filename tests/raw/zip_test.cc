@@ -203,6 +203,42 @@ TEST(ZipReadEntry, EntryOverloadRejectsDataPastEndOfBuffer)
     EXPECT_NE(out.error().message.find("out of bounds"), std::string::npos);
 }
 
+TEST(ZipViewStoredEntry, PointsIntoTheArchive)
+{
+    auto zip = build_zip({stored_entry("a", bytes_of("aaa")), stored_entry("b", bytes_of("bee"))});
+    auto list = zip::entries(zip);
+    ASSERT_TRUE(list.has_value()) << list.error().message;
+    auto view = zip::view_stored_entry(zip, (*list)[1]);
+    ASSERT_TRUE(view.has_value()) << view.error().message;
+    EXPECT_EQ(std::vector<uint8_t>(view->begin(), view->end()), bytes_of("bee"));
+    EXPECT_GE(view->data(), zip.data());
+    EXPECT_LE(view->data() + view->size(), zip.data() + zip.size());
+}
+
+// The view must refuse whatever read_entry() refuses: nothing checks its bytes
+// again before they are parsed.
+TEST(ZipViewStoredEntry, RefusesABadEntry)
+{
+    auto zip = build_zip({stored_entry("a", bytes_of("aaa"))});
+    auto list = zip::entries(zip);
+    ASSERT_TRUE(list.has_value()) << list.error().message;
+    const zip::Entry good = (*list)[0];
+    ASSERT_TRUE(zip::view_stored_entry(zip, good).has_value());
+
+    zip::Entry entry = good;
+    entry.method = 8;
+    EXPECT_FALSE(zip::view_stored_entry(zip, entry).has_value()) << "compressed";
+    entry = good;
+    entry.uncompressed_size += 1;
+    EXPECT_FALSE(zip::view_stored_entry(zip, entry).has_value()) << "sizes differ";
+    entry = good;
+    entry.compressed_size = entry.uncompressed_size = static_cast<uint32_t>(zip.size());
+    EXPECT_FALSE(zip::view_stored_entry(zip, entry).has_value()) << "data past the end";
+    entry = good;
+    entry.local_header_offset = UINT32_MAX;
+    EXPECT_FALSE(zip::view_stored_entry(zip, entry).has_value()) << "local header past the end";
+}
+
 TEST(ZipReadEntry, ConcurrentReadsAgreeWithSerial)
 {
     // Each test runs in its own process, so these threads race through the

@@ -50,6 +50,9 @@ TEST(ReadWholeFile, ReadsEveryByte)
     auto bytes = dex::raw::read_whole_file(file.path());
     ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
     EXPECT_EQ(*bytes, content);
+    // Read in one go.  A vector that grows at the end of the file would take
+    // twice the memory and copy everything.
+    EXPECT_LE(bytes->capacity(), content.size() + 1);
 }
 
 TEST(ReadWholeFile, ReadsAnEmptyFile)

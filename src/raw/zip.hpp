@@ -51,6 +51,12 @@ std::expected<std::vector<uint8_t>, ZipError> read_entry(std::span<const uint8_t
 std::expected<std::vector<uint8_t>, ZipError> read_entry(std::span<const uint8_t> buf,
                                                          const Entry &entry);
 
+/** The bytes of a stored (not compressed) @p entry inside @p buf, without
+ *  copying them.  Every check of read_entry() applies; an entry that is
+ *  compressed is an error. */
+std::expected<std::span<const uint8_t>, ZipError> view_stored_entry(std::span<const uint8_t> buf,
+                                                                    const Entry &entry);
+
 /** Byte offset of the central directory, from the end-of-central-directory
  *  record.  The APK Signing Block, when present, ends exactly here. */
 std::expected<uint32_t, ZipError> central_directory_offset(std::span<const uint8_t> buf);

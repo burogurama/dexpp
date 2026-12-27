@@ -1795,6 +1795,9 @@ class AnalysisContext:
 
     Every object that comes from a context keeps it alive, so you do not have to keep
     the context yourself.
+
+    On Linux and macOS a file is mapped, not read into memory. So do not write into it
+    while the context or an object from it is in use. Deleting the file is safe.
     """
 
     @staticmethod
@@ -2501,6 +2504,10 @@ class Apk:
     The code is a separate object. `analysis()` returns it. The manifest, the
     resources and the signing information are each decoded on the first read and
     kept.
+
+    On Linux and macOS, `open()` maps the file instead of reading it into memory. So do
+    not write into the file while the APK, or an analysis made from it, is in use.
+    Deleting the file is safe.
     """
 
     @staticmethod

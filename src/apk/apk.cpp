@@ -4,8 +4,9 @@
 #include <mutex>
 #include <string_view>
 
+#include "analysis/apk_loader.hpp"
 #include "apk/axml.hpp"
-#include "raw/file_io.hpp"
+#include "raw/shared_bytes.hpp"
 #include "raw/zip.hpp"
 
 namespace dex::apk {
@@ -14,7 +15,7 @@ namespace detail {
 
 struct ApkImpl
 {
-    std::vector<uint8_t> bytes;
+    raw::SharedBytes archive;
     /** Prefixes error messages: the path given to open(), or the label given
      *  to from_buffer(). */
     std::string label;
@@ -44,7 +45,7 @@ struct ApkImpl
     mutable std::once_flag signing_flag;
     mutable SigningInfo signing_cache;
 
-    std::span<const uint8_t> span() const { return bytes; }
+    std::span<const uint8_t> span() const { return archive.bytes(); }
 };
 
 } // namespace detail
@@ -58,11 +59,11 @@ namespace {
 /** The one place where archive bytes become an ApkImpl, for open() and both
  *  from_buffer() overloads, so bytes from memory get exactly the checks that
  *  bytes from a file get. */
-std::expected<std::shared_ptr<ApkImpl>, Error> make_impl(std::vector<uint8_t> bytes,
+std::expected<std::shared_ptr<ApkImpl>, Error> make_impl(raw::SharedBytes archive,
                                                          std::string label)
 {
     auto impl = std::make_shared<ApkImpl>();
-    impl->bytes = std::move(bytes);
+    impl->archive = std::move(archive);
     impl->label = std::move(label);
 
     // Validate it is actually a ZIP now, so opening fails fast on bad bytes
@@ -106,19 +107,18 @@ std::expected<std::optional<std::vector<uint8_t>>, Error> read_first_entry(const
 
 std::expected<Apk, Error> Apk::open(const std::string &path)
 {
-    auto bytes = raw::read_whole_file(path);
-    if (!bytes)
-        return std::unexpected(std::move(bytes.error()));
-    return make_impl(std::move(*bytes), path).transform([](std::shared_ptr<ApkImpl> impl) {
+    auto archive = raw::SharedBytes::open_file(path);
+    if (!archive)
+        return std::unexpected(std::move(archive.error()));
+    return make_impl(std::move(*archive), path).transform([](std::shared_ptr<ApkImpl> impl) {
         return Apk(std::move(impl));
     });
 }
 
 std::expected<Apk, Error> Apk::from_buffer(std::vector<uint8_t> bytes, const std::string &label)
 {
-    return make_impl(std::move(bytes), label).transform([](std::shared_ptr<ApkImpl> impl) {
-        return Apk(std::move(impl));
-    });
+    return make_impl(raw::SharedBytes(std::move(bytes)), label)
+        .transform([](std::shared_ptr<ApkImpl> impl) { return Apk(std::move(impl)); });
 }
 
 std::expected<Apk, Error> Apk::from_buffer(std::span<const uint8_t> bytes, const std::string &label)
@@ -183,7 +183,7 @@ std::expected<AnalysisContext, Error> Apk::analysis(const ApkLoadOptions &option
         if (cached.options == options)
             return cached.result;
     std::expected<AnalysisContext, Error> result =
-        AnalysisContext::from_apk_buffer(impl_->span(), impl_->label, options);
+        dex::detail::ApkLoader::load(impl_->archive, impl_->label, options);
     impl_->analysis_cache.push_back({options, result});
     return result;
 }

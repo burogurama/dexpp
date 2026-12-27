@@ -24,6 +24,10 @@ import java.util.OptionalLong;
  * methods throw an {@link InvalidApkException}. The failure is kept like the decoded object, so
  * every call throws again.
  *
+ * <p>On Linux and macOS, {@link #open} maps the file instead of reading it into memory. So do not
+ * write into the file while the APK, or an analysis made from it, is in use. Deleting the file is
+ * safe.
+ *
  * <p>It is a handle: {@link #close()} frees it, and a {@link java.lang.ref.Cleaner} frees it when
  * it is no longer used.
  */

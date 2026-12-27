@@ -3,9 +3,9 @@
 #include "cfg_builder.hpp"
 
 #include <algorithm>
-#include <iterator>
+#include <optional>
+#include <span>
 #include <type_traits>
-#include <unordered_map>
 #include <variant>
 
 namespace dex {
@@ -31,33 +31,56 @@ const BasicBlock *Cfg::block_at_offset(uint32_t code_unit_offset) const
 
 namespace {
 
-// Sentinel-free leader collector: pushes only offsets that map to a real
-// instruction in `off_to_idx`.  Mismatched leaders (e.g. branch target inside
-// a multi-unit instruction in malformed DEX) are silently dropped.
-struct LeaderSet
+// The leaders of a method: the instructions that start a basic block.  An offset
+// that is not the start of an instruction (a branch into the middle of one, in a
+// malformed DEX) is never a leader.
+class Leaders
 {
-    std::vector<uint32_t> values;
-
-    void try_insert(uint32_t off, const std::unordered_map<uint32_t, uint32_t> &off_to_idx)
+  public:
+    explicit Leaders(std::span<const Instruction> insns)
+        : insn_at_(base_of(insns.back()).offset + 1u, kNone), block_at_(insns.size(), kNone)
     {
-        if (off_to_idx.find(off) != off_to_idx.end())
-            values.push_back(off);
+        for (uint32_t i = 0; i < static_cast<uint32_t>(insns.size()); ++i)
+            insn_at_[base_of(insns[i]).offset] = i;
     }
 
-    void finalize()
+    /** Make the instruction at @p off a leader, if one starts there. */
+    void add(uint32_t off)
     {
-        std::sort(values.begin(), values.end());
-        values.erase(std::unique(values.begin(), values.end()), values.end());
+        if (const uint32_t insn = insn_at(off); insn != kNone)
+            block_at_[insn] = 0; // numbered by finish()
     }
 
-    /** Returns the block index of @p off, or std::nullopt if @p off is not a leader. */
+    /** Number the blocks in offset order.  @return each block's first
+     *  instruction, as an index. */
+    std::vector<uint32_t> finish()
+    {
+        std::vector<uint32_t> first;
+        for (uint32_t i = 0; i < static_cast<uint32_t>(block_at_.size()); ++i) {
+            if (block_at_[i] == kNone)
+                continue;
+            block_at_[i] = static_cast<uint32_t>(first.size());
+            first.push_back(i);
+        }
+        return first;
+    }
+
+    /** The block that starts at @p off, or nullopt when none does. */
     std::optional<uint32_t> block_of(uint32_t off) const
     {
-        auto it = std::lower_bound(values.begin(), values.end(), off);
-        if (it == values.end() || *it != off)
+        const uint32_t insn = insn_at(off);
+        if (insn == kNone || block_at_[insn] == kNone)
             return std::nullopt;
-        return static_cast<uint32_t>(std::distance(values.begin(), it));
+        return block_at_[insn];
     }
+
+  private:
+    static constexpr uint32_t kNone = UINT32_MAX;
+
+    uint32_t insn_at(uint32_t off) const { return off < insn_at_.size() ? insn_at_[off] : kNone; }
+
+    std::vector<uint32_t> insn_at_;  // code unit offset -> instruction index
+    std::vector<uint32_t> block_at_; // instruction index -> block index
 };
 
 } // namespace
@@ -76,20 +99,14 @@ Cfg build_cfg(const raw::CodeItem &code, std::span<const Instruction> insns,
     if (insns.empty())
         return Cfg{};
 
-    // A. offset -> instruction index
-    std::unordered_map<uint32_t, uint32_t> off_to_idx;
-    off_to_idx.reserve(insns.size());
-    for (uint32_t i = 0; i < static_cast<uint32_t>(insns.size()); ++i)
-        off_to_idx[base_of(insns[i]).offset] = i;
-
     // One past the last decoded instruction.  Trailing payload data (skipped
     // by decode_instructions) is intentionally excluded — payloads are not
     // executable and never appear as block ranges.
     uint32_t insns_end = base_of(insns.back()).offset + base_of(insns.back()).size;
 
-    // B. Compute leaders
-    LeaderSet leaders;
-    leaders.try_insert(base_of(insns.front()).offset, off_to_idx);
+    // A. Find the leaders
+    Leaders leaders(insns);
+    leaders.add(base_of(insns.front()).offset);
 
     for (const auto &insn : insns) {
         const auto &b = base_of(insn);
@@ -99,29 +116,29 @@ Cfg build_cfg(const raw::CodeItem &code, std::span<const Instruction> insns,
             [&](const auto &v) {
                 using T = std::decay_t<decltype(v)>;
                 if constexpr (std::is_same_v<T, GotoInstruction>) {
-                    leaders.try_insert(b.offset + v.branch_offset, off_to_idx);
+                    leaders.add(b.offset + v.branch_offset);
                     // next_off must be a leader too: any dead/unreachable code
                     // after the goto starts a new block, so the goto stays at
-                    // the end of its own block (where section D dispatches).
-                    leaders.try_insert(next_off, off_to_idx);
+                    // the end of its own block (where section C dispatches).
+                    leaders.add(next_off);
                 }
                 else if constexpr (std::is_same_v<T, IfInstruction>) {
-                    leaders.try_insert(b.offset + v.branch_offset, off_to_idx);
-                    leaders.try_insert(next_off, off_to_idx);
+                    leaders.add(b.offset + v.branch_offset);
+                    leaders.add(next_off);
                 }
                 else if constexpr (std::is_same_v<T, IfZeroInstruction>) {
-                    leaders.try_insert(b.offset + v.branch_offset, off_to_idx);
-                    leaders.try_insert(next_off, off_to_idx);
+                    leaders.add(b.offset + v.branch_offset);
+                    leaders.add(next_off);
                 }
                 else if constexpr (std::is_same_v<T, SwitchInstruction>) {
-                    leaders.try_insert(next_off, off_to_idx);
+                    leaders.add(next_off);
                     for (const auto &c : v.cases)
-                        leaders.try_insert(b.offset + c.target, off_to_idx);
+                        leaders.add(b.offset + c.target);
                 }
                 else if constexpr (std::is_same_v<T, ReturnInstruction> ||
                                    std::is_same_v<T, ThrowInstruction>) {
                     // Next instruction (if any) starts a new block; if none, no leader added.
-                    leaders.try_insert(next_off, off_to_idx);
+                    leaders.add(next_off);
                 }
             },
             insn);
@@ -129,41 +146,38 @@ Cfg build_cfg(const raw::CodeItem &code, std::span<const Instruction> insns,
 
     // Try-block boundaries
     for (const auto &t : code.tries) {
-        leaders.try_insert(t.start_addr, off_to_idx);
-        leaders.try_insert(t.start_addr + t.insn_count, off_to_idx);
+        leaders.add(t.start_addr);
+        leaders.add(t.start_addr + t.insn_count);
     }
     // Catch-handler entries
     for (const auto &h : code.handlers) {
         for (const auto &p : h.handlers)
-            leaders.try_insert(p.addr, off_to_idx);
+            leaders.add(p.addr);
         if (h.catch_all_addr.has_value())
-            leaders.try_insert(*h.catch_all_addr, off_to_idx);
+            leaders.add(*h.catch_all_addr);
     }
 
-    leaders.finalize();
-    if (leaders.values.empty())
-        return Cfg{};
+    const std::vector<uint32_t> first_insns = leaders.finish();
 
-    // C. Build blocks
+    // B. Build blocks
     std::vector<BasicBlock> blocks;
-    blocks.reserve(leaders.values.size());
-    for (std::size_t k = 0; k < leaders.values.size(); ++k) {
+    blocks.reserve(first_insns.size());
+    for (std::size_t k = 0; k < first_insns.size(); ++k) {
+        // The next leader (or the end of the method) ends the block.
+        const bool is_last = k + 1 == first_insns.size();
         BasicBlock blk{};
         blk.index = static_cast<uint32_t>(k);
-        blk.start_offset = leaders.values[k];
-        blk.end_offset = (k + 1 < leaders.values.size()) ? leaders.values[k + 1] : insns_end;
-        blk.first_insn = off_to_idx[blk.start_offset];
-        // Each leader is a real instruction offset (try_insert filters), and
-        // the next leader (or insns_end) marks the next instruction boundary.
-        // So insn_count is just the index delta — no inner scan needed.
-        uint32_t next_first = (k + 1 < leaders.values.size()) ? off_to_idx[leaders.values[k + 1]]
-                                                              : static_cast<uint32_t>(insns.size());
+        blk.first_insn = first_insns[k];
+        blk.start_offset = base_of(insns[blk.first_insn]).offset;
+        blk.end_offset = is_last ? insns_end : base_of(insns[first_insns[k + 1]]).offset;
+        const uint32_t next_first =
+            is_last ? static_cast<uint32_t>(insns.size()) : first_insns[k + 1];
         blk.insn_count = next_first - blk.first_insn;
         blk.is_handler_entry = false;
         blocks.push_back(std::move(blk));
     }
 
-    // D. Normal successors
+    // C. Normal successors
     for (auto &blk : blocks) {
         const auto &last = insns[blk.first_insn + blk.insn_count - 1];
         const auto &lb = base_of(last);
@@ -209,7 +223,7 @@ Cfg build_cfg(const raw::CodeItem &code, std::span<const Instruction> insns,
             last);
     }
 
-    // E. Exception edges (per-block).
+    // D. Exception edges (per-block).
     for (const auto &t : code.tries) {
         // Resolve handler_off → handlers index via handler_byte_offsets.
         auto hit = std::find(code.handler_byte_offsets.begin(), code.handler_byte_offsets.end(),
@@ -245,7 +259,7 @@ Cfg build_cfg(const raw::CodeItem &code, std::span<const Instruction> insns,
         }
     }
 
-    // F. Predecessors mirror successors, deduped.  Multiple parallel edges
+    // E. Predecessors mirror successors, deduped.  Multiple parallel edges
     // (e.g. several switch cases targeting the same block) collapse to one
     // predecessor entry — most consumers expect predecessor uniqueness.
     for (const auto &blk : blocks) {

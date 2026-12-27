@@ -210,8 +210,9 @@ std::expected<std::vector<uint8_t>, ZipError> read_entry(std::span<const uint8_t
     return read_entry(buf, *found);
 }
 
-std::expected<std::vector<uint8_t>, ZipError> read_entry(std::span<const uint8_t> buf,
-                                                         const Entry &entry)
+// The bytes of @p entry as they are in the archive, compressed or not.
+static std::expected<std::span<const uint8_t>, ZipError> entry_data(std::span<const uint8_t> buf,
+                                                                    const Entry &entry)
 {
     // The local header's name/extra lengths can differ from the central
     // directory's; the data offset must be computed from the local copy.
@@ -222,19 +223,37 @@ std::expected<std::vector<uint8_t>, ZipError> read_entry(std::span<const uint8_t
 
     if (data_off > buf.size() || buf.size() - data_off < entry.compressed_size)
         return std::unexpected(ZipError{"entry data out of bounds"});
-    auto data = buf.subspan(data_off, entry.compressed_size);
+    return buf.subspan(data_off, entry.compressed_size);
+}
 
-    switch (entry.method) {
-    case 0: // stored
-        if (entry.compressed_size != entry.uncompressed_size)
-            return std::unexpected(ZipError{"stored entry with mismatched sizes"});
-        return std::vector<uint8_t>(data.begin(), data.end());
-    case 8: // deflate
-        return inflate_raw(data, entry.uncompressed_size);
-    default:
-        return std::unexpected(
-            ZipError{"unsupported compression method " + std::to_string(entry.method)});
+std::expected<std::span<const uint8_t>, ZipError> view_stored_entry(std::span<const uint8_t> buf,
+                                                                    const Entry &entry)
+{
+    auto data = entry_data(buf, entry);
+    if (!data.has_value())
+        return data;
+    if (entry.method != 0)
+        return std::unexpected(ZipError{"entry is not stored"});
+    if (entry.compressed_size != entry.uncompressed_size)
+        return std::unexpected(ZipError{"stored entry with mismatched sizes"});
+    return data;
+}
+
+std::expected<std::vector<uint8_t>, ZipError> read_entry(std::span<const uint8_t> buf,
+                                                         const Entry &entry)
+{
+    if (entry.method == 0) { // stored
+        return view_stored_entry(buf, entry).transform([](std::span<const uint8_t> data) {
+            return std::vector<uint8_t>(data.begin(), data.end());
+        });
     }
+    auto data = entry_data(buf, entry);
+    if (!data.has_value())
+        return std::unexpected(data.error());
+    if (entry.method == 8) // deflate
+        return inflate_raw(*data, entry.uncompressed_size);
+    return std::unexpected(
+        ZipError{"unsupported compression method " + std::to_string(entry.method)});
 }
 
 } // namespace dex::raw::zip

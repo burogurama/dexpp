@@ -26,13 +26,18 @@ namespace detail {
 struct ApkImpl;
 } // namespace detail
 
-/** A loaded Android package.  Owns the archive bytes; lazily decodes the
- *  manifest and lazily builds the code-analysis context on first request.
- *  Cheap to copy (shared ownership of the impl). */
+/** A loaded Android package.  Holds the archive, as a mapped file or as bytes in
+ *  memory; lazily decodes the manifest and lazily builds the code-analysis
+ *  context on first request.  Cheap to copy (shared ownership of the impl). */
 class Apk
 {
   public:
     /** Open an APK (ZIP) from disk.
+     *
+     *  On Linux and macOS the file is mapped, not read into memory.  It must
+     *  not be changed or cut short while the Apk, or an analysis made from it,
+     *  is alive.  Deleting it, or renaming another file over it, is safe.
+     *
      *  @return The Apk on success.  On failure, an Error with code
      *          FileNotFound if the path does not exist, CannotRead if it
      *          cannot be read (a directory, no permission), or InvalidApk if

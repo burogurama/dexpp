@@ -718,6 +718,9 @@ func goFieldID(id C.DexppFieldId) FieldID {
 // is the starting point for code analysis. Loading does little work: class
 // data, bytecode and the whole-program structures are built the first time
 // they are needed, and kept.
+//
+// A file is mapped, not read into memory. So do not write into it while the
+// Context, or a handle from it, is in use. Deleting the file is safe.
 type Context struct{ ptr *C.DexppContext }
 
 // FromDEX loads one DEX file. It fails with CodeFileNotFound, CodeCannotRead

@@ -23,6 +23,10 @@ import (
 // nil error. A manifest or a table that is in the archive but cannot be
 // decoded is an error with CodeInvalidAPK. The failure is kept like the
 // decoded object, so every call returns an equal error.
+//
+// OpenAPK maps the file instead of reading it into memory. So do not write into
+// the file while the Apk, or a Context made from it, is in use. Deleting the
+// file is safe.
 type Apk struct{ ptr *C.DexppApk }
 
 // OpenAPK opens an APK file. It fails with CodeFileNotFound, CodeCannotRead

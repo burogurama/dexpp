@@ -47,6 +47,9 @@
  * - **Thread safety.** Reading from one analysis on several threads at once
  *   is safe, as in C++. A single handle must not be freed while another
  *   thread uses it.
+ * - **Files** are mapped on Linux and macOS, not read into memory. Do not
+ *   change a file, or cut it short, while a handle that came from it is in
+ *   use. Deleting it, or renaming another file over it, is safe.
  */
 #ifndef DEXPP_H
 #define DEXPP_H

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -67,6 +68,46 @@ TEST(ApkFromBuffer, EverythingMatchesOpen)
     std::expected<AnalysisContext, Error> ctx_from_file = from_file->analysis();
     ASSERT_TRUE(ctx_from_file.has_value());
     EXPECT_EQ(class_names(*ctx), class_names(*ctx_from_file));
+}
+
+// multidex.apk holds compressed DEX files and a stored one.  From a file, the
+// stored one is used inside the mapped archive; from memory, it is copied.
+TEST(ApkFromBuffer, AnalysisMatchesTheOneFromAFile)
+{
+    const std::string path = "tests/data/multidex.apk";
+    auto from_memory = AnalysisContext::from_apk_buffer(load_buf(path));
+    ASSERT_TRUE(from_memory.has_value()) << from_memory.error().message;
+    auto from_file = AnalysisContext::from_apk(path);
+    ASSERT_TRUE(from_file.has_value()) << from_file.error().message;
+    auto from_apk = Apk::open(path).value().analysis();
+    ASSERT_TRUE(from_apk.has_value()) << from_apk.error().message;
+
+    for (const AnalysisContext *ctx : {&*from_file, &*from_apk}) {
+        EXPECT_EQ(class_names(*ctx), class_names(*from_memory));
+        EXPECT_EQ(ctx->strings(), from_memory->strings());
+        EXPECT_EQ(ctx->call_graph().edges().size(), from_memory->call_graph().edges().size());
+    }
+}
+
+// The analysis keeps the archive's mapping, so neither the Apk nor the file has
+// to stay.
+TEST(ApkFromBuffer, AnalysisOutlivesTheApkAndTheFile)
+{
+    const auto path = std::filesystem::temp_directory_path() / "dexpp_outlives.apk";
+    std::filesystem::copy_file("tests/data/multidex.apk", path,
+                               std::filesystem::copy_options::overwrite_existing);
+    std::optional<AnalysisContext> ctx;
+    {
+        std::expected<Apk, Error> apk = Apk::open(path.string());
+        ASSERT_TRUE(apk.has_value()) << apk.error().message;
+        ctx = apk->analysis().value();
+    }
+    std::filesystem::remove(path);
+
+    auto expected = AnalysisContext::from_apk("tests/data/multidex.apk");
+    ASSERT_TRUE(expected.has_value()) << expected.error().message;
+    EXPECT_EQ(class_names(*ctx), class_names(*expected));
+    EXPECT_EQ(ctx->strings(), expected->strings());
 }
 
 TEST(ApkFromBuffer, SpanOverloadCopiesTheBytes)

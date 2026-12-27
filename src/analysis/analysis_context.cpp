@@ -9,15 +9,8 @@
 #include <thread>
 #include <unordered_set>
 
-#if defined(__unix__) || defined(__APPLE__)
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#define DEXPP_HAS_MMAP 1
-#endif
-
 #include "analysis_context_impl.hpp"
+#include "apk_loader.hpp"
 #include "call_graph_builder.hpp"
 #include "cfg_builder.hpp"
 #include "class_hierarchy_builder.hpp"
@@ -30,82 +23,6 @@
 namespace dex {
 
 using detail::AnalysisContextImpl;
-using detail::ManagedBuffer;
-
-namespace detail {
-
-ManagedBuffer::ManagedBuffer(std::vector<uint8_t> heap) : heap_(std::move(heap))
-{
-    data_ = heap_.data();
-    size_ = heap_.size();
-}
-
-ManagedBuffer::~ManagedBuffer()
-{
-#ifdef DEXPP_HAS_MMAP
-    if (map_addr_ != nullptr)
-        ::munmap(map_addr_, size_);
-#endif
-}
-
-ManagedBuffer::ManagedBuffer(ManagedBuffer &&other) noexcept
-    : heap_(std::move(other.heap_)), data_(other.data_), size_(other.size_),
-      map_addr_(other.map_addr_)
-{
-    other.data_ = nullptr;
-    other.size_ = 0;
-    other.map_addr_ = nullptr;
-}
-
-ManagedBuffer &ManagedBuffer::operator=(ManagedBuffer &&other) noexcept
-{
-    if (this != &other) {
-#ifdef DEXPP_HAS_MMAP
-        if (map_addr_ != nullptr)
-            ::munmap(map_addr_, size_);
-#endif
-        heap_ = std::move(other.heap_);
-        data_ = other.data_;
-        size_ = other.size_;
-        map_addr_ = other.map_addr_;
-        other.data_ = nullptr;
-        other.size_ = 0;
-        other.map_addr_ = nullptr;
-    }
-    return *this;
-}
-
-std::optional<ManagedBuffer> ManagedBuffer::map_file(const std::string &path)
-{
-#ifdef DEXPP_HAS_MMAP
-    int fd = ::open(path.c_str(), O_RDONLY);
-    if (fd < 0)
-        return std::nullopt;
-
-    struct stat st;
-    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size == 0) {
-        ::close(fd);
-        return std::nullopt;
-    }
-
-    void *addr =
-        ::mmap(nullptr, static_cast<std::size_t>(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
-    ::close(fd); // the mapping keeps its own reference
-    if (addr == MAP_FAILED)
-        return std::nullopt;
-
-    ManagedBuffer buf;
-    buf.data_ = static_cast<const uint8_t *>(addr);
-    buf.size_ = static_cast<std::size_t>(st.st_size);
-    buf.map_addr_ = addr;
-    return buf;
-#else
-    (void)path;
-    return std::nullopt;
-#endif
-}
-
-} // namespace detail
 
 AnalysisContext::AnalysisContext(std::shared_ptr<AnalysisContextImpl> impl) : impl_(std::move(impl))
 {
@@ -117,7 +34,7 @@ constexpr raw::parser::ParseOptions kLazyParse{.decode_strings = false};
 
 // Parse a DEX out of an already-owned buffer, moving it into a new slot on
 // success.  @p context prefixes any parse-error message (path / entry name).
-static std::expected<void, Error> add_slot(AnalysisContextImpl &impl, ManagedBuffer buffer,
+static std::expected<void, Error> add_slot(AnalysisContextImpl &impl, raw::SharedBytes buffer,
                                            const std::string &context)
 {
     auto dex_result = raw::parser::parse_buffer(buffer.bytes(), kLazyParse);
@@ -129,16 +46,13 @@ static std::expected<void, Error> add_slot(AnalysisContextImpl &impl, ManagedBuf
     return {};
 }
 
-// Load a standalone .dex from disk, preferring an mmap over a heap copy.
+// Load a standalone .dex from disk, mapped where the system can do it.
 static std::expected<void, Error> load_dex_file(AnalysisContextImpl &impl, const std::string &path)
 {
-    if (auto mapped = ManagedBuffer::map_file(path); mapped.has_value())
-        return add_slot(impl, std::move(*mapped), path + ": ");
-
-    auto buffer = raw::read_whole_file(path);
-    if (!buffer.has_value())
-        return std::unexpected(buffer.error());
-    return add_slot(impl, ManagedBuffer(std::move(*buffer)), path + ": ");
+    auto file = raw::SharedBytes::open_file(path);
+    if (!file.has_value())
+        return std::unexpected(std::move(file.error()));
+    return add_slot(impl, std::move(*file), path + ": ");
 }
 
 /** Multidex slot number of a ZIP entry name, or nullopt if the entry is not a
@@ -179,25 +93,46 @@ AnalysisContext::from_dex_files(const std::vector<std::string> &paths)
 // One DEX entry of an APK, decompressed and parsed, ready to become a slot.
 struct LoadedDex
 {
-    std::vector<uint8_t> bytes;
+    raw::SharedBytes bytes;
     raw::DexFile dex;
 };
 
-// Decompress and parse one DEX entry.  Touches nothing but its arguments, so
-// it is safe to run on several threads at once.
-static std::expected<LoadedDex, Error> load_apk_entry(std::span<const uint8_t> apk_bytes,
-                                                      const raw::zip::Entry &entry,
-                                                      const std::string &label)
+// The archive the DEX files come from.
+struct ApkSource
 {
-    auto buf = raw::zip::read_entry(apk_bytes, entry);
-    if (!buf.has_value()) {
-        return std::unexpected(
-            Error{ErrorCode::InvalidApk, label + ": " + entry.name + ": " + buf.error().message});
+    std::span<const uint8_t> bytes;
+    /// Set when a stored entry may be used where it is (see detail::ApkLoader).
+    const raw::SharedBytes *mapped = nullptr;
+    const std::string &label;
+};
+
+// The bytes of one entry: where they are in the archive, or extracted.
+static std::expected<raw::SharedBytes, raw::zip::ZipError> entry_bytes(const ApkSource &apk,
+                                                                       const raw::zip::Entry &entry)
+{
+    if (apk.mapped != nullptr && entry.method == 0) {
+        return raw::zip::view_stored_entry(apk.bytes, entry)
+            .transform([&](std::span<const uint8_t> data) { return apk.mapped->subrange(data); });
     }
-    auto dex = raw::parser::parse_buffer(*buf, kLazyParse);
+    return raw::zip::read_entry(apk.bytes, entry).transform([](std::vector<uint8_t> data) {
+        return raw::SharedBytes(std::move(data));
+    });
+}
+
+// Extract and parse one DEX entry.  Touches nothing but its arguments, so it
+// is safe to run on several threads at once.
+static std::expected<LoadedDex, Error> load_apk_entry(const ApkSource &apk,
+                                                      const raw::zip::Entry &entry)
+{
+    auto buf = entry_bytes(apk, entry);
+    if (!buf.has_value()) {
+        return std::unexpected(Error{ErrorCode::InvalidApk,
+                                     apk.label + ": " + entry.name + ": " + buf.error().message});
+    }
+    auto dex = raw::parser::parse_buffer(buf->bytes(), kLazyParse);
     if (!dex.has_value()) {
-        return std::unexpected(
-            Error{ErrorCode::InvalidDex, label + ": " + entry.name + ": " + dex.error().message});
+        return std::unexpected(Error{ErrorCode::InvalidDex,
+                                     apk.label + ": " + entry.name + ": " + dex.error().message});
     }
     return LoadedDex{std::move(*buf), std::move(*dex)};
 }
@@ -205,8 +140,7 @@ static std::expected<LoadedDex, Error> load_apk_entry(std::span<const uint8_t> a
 static void add_loaded_slot(AnalysisContextImpl &impl, LoadedDex loaded)
 {
     impl.dex_files_vec.push_back(std::move(loaded.dex));
-    impl.slots.push_back(
-        std::make_unique<AnalysisContextImpl::DexSlot>(ManagedBuffer(std::move(loaded.bytes))));
+    impl.slots.push_back(std::make_unique<AnalysisContextImpl::DexSlot>(std::move(loaded.bytes)));
 }
 
 // How many threads should load @p entries.  Decompression is almost all of
@@ -239,8 +173,7 @@ struct EntryResult
 // i is still loaded, so the caller can report the same first failure the
 // serial loop would.
 static std::vector<EntryResult>
-load_apk_entries_parallel(std::span<const uint8_t> apk_bytes,
-                          std::span<const raw::zip::Entry *const> entries, const std::string &label,
+load_apk_entries_parallel(const ApkSource &apk, std::span<const raw::zip::Entry *const> entries,
                           std::size_t threads)
 {
     const std::size_t n = entries.size();
@@ -269,7 +202,7 @@ load_apk_entries_parallel(std::span<const uint8_t> apk_bytes,
             // An exception escaping a thread calls std::terminate and kills
             // the whole process; keep it and rethrow it on the calling thread.
             try {
-                results[i].dex = load_apk_entry(apk_bytes, *entries[i], label);
+                results[i].dex = load_apk_entry(apk, *entries[i]);
                 if (!results[i].dex->has_value())
                     record_failure(i);
             }
@@ -296,31 +229,13 @@ load_apk_entries_parallel(std::span<const uint8_t> apk_bytes,
     return results;
 }
 
-std::expected<AnalysisContext, Error> AnalysisContext::from_apk(const std::string &path,
-                                                                const ApkLoadOptions &options)
+static std::expected<std::shared_ptr<AnalysisContextImpl>, Error>
+load_apk(const ApkSource &apk, const ApkLoadOptions &options)
 {
-    // The APK is mapped (or read) once; from_apk_buffer decompresses each
-    // classes*.dex out of it, then the archive mapping is released here.
-    auto apk = ManagedBuffer::map_file(path);
-    std::optional<std::vector<uint8_t>> apk_heap;
-    if (!apk.has_value()) {
-        auto buf = raw::read_whole_file(path);
-        if (!buf.has_value())
-            return std::unexpected(buf.error());
-        apk_heap = std::move(*buf);
-    }
-    std::span<const uint8_t> apk_bytes = apk.has_value() ? apk->bytes() : std::span(*apk_heap);
-    return from_apk_buffer(apk_bytes, path, options);
-}
-
-std::expected<AnalysisContext, Error>
-AnalysisContext::from_apk_buffer(std::span<const uint8_t> apk_bytes, const std::string &label,
-                                 const ApkLoadOptions &options)
-{
-    auto all_entries = raw::zip::entries(apk_bytes);
+    auto all_entries = raw::zip::entries(apk.bytes);
     if (!all_entries.has_value()) {
         return std::unexpected(
-            Error{ErrorCode::InvalidApk, label + ": " + all_entries.error().message});
+            Error{ErrorCode::InvalidApk, apk.label + ": " + all_entries.error().message});
     }
 
     // A name repeated in the central directory loads only its first entry,
@@ -334,7 +249,7 @@ AnalysisContext::from_apk_buffer(std::span<const uint8_t> apk_bytes, const std::
     }
     if (dex_entries.empty()) {
         return std::unexpected(
-            Error{ErrorCode::InvalidApk, label + ": APK contains no classes.dex"});
+            Error{ErrorCode::InvalidApk, apk.label + ": APK contains no classes.dex"});
     }
     // Ties on the index ("classes2.dex" vs "classes02.dex") are broken by name.
     std::sort(dex_entries.begin(), dex_entries.end(), [](const auto &a, const auto &b) {
@@ -350,15 +265,15 @@ AnalysisContext::from_apk_buffer(std::span<const uint8_t> apk_bytes, const std::
     std::size_t threads = apk_load_threads(options.threads, ordered);
     if (threads == 1) {
         for (const auto *entry : ordered) {
-            auto loaded = load_apk_entry(apk_bytes, *entry, label);
+            auto loaded = load_apk_entry(apk, *entry);
             if (!loaded.has_value())
                 return std::unexpected(loaded.error());
             add_loaded_slot(*impl, std::move(*loaded));
         }
-        return AnalysisContext(std::move(impl));
+        return impl;
     }
 
-    auto results = load_apk_entries_parallel(apk_bytes, ordered, label, threads);
+    auto results = load_apk_entries_parallel(apk, ordered, threads);
     // Walk in multidex order and stop at the first failure.  Entries are only
     // ever skipped after a failure, so every result read here is set.
     for (auto &result : results) {
@@ -368,7 +283,36 @@ AnalysisContext::from_apk_buffer(std::span<const uint8_t> apk_bytes, const std::
             return std::unexpected(result.dex->error());
         add_loaded_slot(*impl, std::move(**result.dex));
     }
-    return AnalysisContext(std::move(impl));
+    return impl;
+}
+
+std::expected<AnalysisContext, Error> detail::ApkLoader::load(const raw::SharedBytes &apk,
+                                                              const std::string &label,
+                                                              const ApkLoadOptions &options)
+{
+    return load_apk({apk.bytes(), apk.is_mapped() ? &apk : nullptr, label}, options)
+        .transform([](std::shared_ptr<AnalysisContextImpl> impl) {
+            return AnalysisContext(std::move(impl)); // the constructor is private
+        });
+}
+
+std::expected<AnalysisContext, Error> AnalysisContext::from_apk(const std::string &path,
+                                                                const ApkLoadOptions &options)
+{
+    auto file = raw::SharedBytes::open_file(path);
+    if (!file.has_value())
+        return std::unexpected(std::move(file.error()));
+    return detail::ApkLoader::load(*file, path, options);
+}
+
+std::expected<AnalysisContext, Error>
+AnalysisContext::from_apk_buffer(std::span<const uint8_t> apk_bytes, const std::string &label,
+                                 const ApkLoadOptions &options)
+{
+    return load_apk({apk_bytes, nullptr, label}, options)
+        .transform([](std::shared_ptr<AnalysisContextImpl> impl) {
+            return AnalysisContext(std::move(impl));
+        });
 }
 
 std::vector<Class> AnalysisContext::classes() const
@@ -588,25 +532,33 @@ AnalysisContextImpl::peek_code_item(std::size_t dex_idx, uint32_t code_off,
     return &*scratch;
 }
 
+// Both functions below look in the cache first.  On a miss they do the work
+// without holding the lock, so threads that read different methods of one DEX
+// file do not wait for each other.  When two threads build the same entry, the
+// first one stored is kept and both return it.  The code item is only borrowed:
+// caching it too would keep every method's code units a second time.
 std::span<const Instruction> AnalysisContextImpl::get_instructions(std::size_t dex_idx,
                                                                    uint32_t code_off) const
 {
     if (code_off == 0)
         return {};
 
-    const auto *ci = get_code_item(dex_idx, code_off);
+    auto &slot = *slots[dex_idx];
+    {
+        std::lock_guard<std::mutex> lock(slot.instructions_mutex);
+        auto it = slot.instructions_cache.find(code_off);
+        if (it != slot.instructions_cache.end())
+            return it->second;
+    }
+
+    std::optional<raw::CodeItem> scratch;
+    const auto *ci = peek_code_item(dex_idx, code_off, scratch);
     if (!ci)
         return {};
+    std::vector<Instruction> decoded = decode_instructions(ci->insns);
 
-    auto &slot = *slots[dex_idx];
     std::lock_guard<std::mutex> lock(slot.instructions_mutex);
-
-    auto it = slot.instructions_cache.find(code_off);
-    if (it != slot.instructions_cache.end())
-        return it->second;
-
-    auto [ins_it, ok] = slot.instructions_cache.emplace(code_off, decode_instructions(ci->insns));
-    return ins_it->second;
+    return slot.instructions_cache.try_emplace(code_off, std::move(decoded)).first->second;
 }
 
 const Cfg &AnalysisContextImpl::get_cfg(std::size_t dex_idx, uint32_t code_off) const
@@ -615,26 +567,27 @@ const Cfg &AnalysisContextImpl::get_cfg(std::size_t dex_idx, uint32_t code_off) 
     if (code_off == 0)
         return kEmpty;
 
-    const auto *ci = get_code_item(dex_idx, code_off);
+    auto &slot = *slots[dex_idx];
+    {
+        std::lock_guard<std::mutex> lock(slot.cfg_mutex);
+        auto it = slot.cfg_cache.find(code_off);
+        if (it != slot.cfg_cache.end())
+            return it->second;
+    }
+
+    std::optional<raw::CodeItem> scratch;
+    const auto *ci = peek_code_item(dex_idx, code_off, scratch);
     if (!ci)
         return kEmpty;
-
-    auto insns = get_instructions(dex_idx, code_off);
-
-    auto &slot = *slots[dex_idx];
-    std::lock_guard<std::mutex> lock(slot.cfg_mutex);
-
-    auto it = slot.cfg_cache.find(code_off);
-    if (it != slot.cfg_cache.end())
-        return it->second;
-
     // The catch types are views into the string cache, which lives as long as
     // this context and so as long as the cached Cfg.
     auto type_name = [this, dex_idx](uint32_t type_idx) {
         return type_descriptor_of(dex_idx, type_idx);
     };
-    auto [ins_it, ok] = slot.cfg_cache.emplace(code_off, detail::build_cfg(*ci, insns, type_name));
-    return ins_it->second;
+    Cfg built = detail::build_cfg(*ci, get_instructions(dex_idx, code_off), type_name);
+
+    std::lock_guard<std::mutex> lock(slot.cfg_mutex);
+    return slot.cfg_cache.try_emplace(code_off, std::move(built)).first->second;
 }
 
 std::optional<std::pair<std::size_t, uint32_t>>

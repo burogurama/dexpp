@@ -49,13 +49,15 @@ std::expected<std::vector<uint8_t>, Error> read_whole_file(const std::string &pa
     }
 
     // The reported size is only a hint for the first allocation.  The loop
-    // below reads until the end of the file, whatever the size said.
+    // below reads until the end of the file, whatever the size said.  One byte
+    // more than the size lets the first read see the end of the file: without
+    // it the loop would grow the vector, which doubles it and copies the file.
     std::vector<uint8_t> bytes;
     std::error_code size_error;
     const std::uintmax_t size_hint = std::filesystem::file_size(path, size_error);
     std::size_t used = 0;
-    if (!size_error && size_hint > 0 && size_hint <= bytes.max_size()) {
-        bytes.resize(static_cast<std::size_t>(size_hint));
+    if (!size_error && size_hint > 0 && size_hint < bytes.max_size()) {
+        bytes.resize(static_cast<std::size_t>(size_hint) + 1);
         used = std::fread(bytes.data(), 1, bytes.size(), file.get());
     }
     constexpr std::size_t kChunk = std::size_t{1} << 16;
