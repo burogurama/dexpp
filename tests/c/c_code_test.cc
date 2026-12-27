@@ -58,6 +58,8 @@ TEST(CApiCode, DecodesInstructionsAndRendersThem)
     EXPECT_STREQ(dexpp_opcode_name(insns[3].opcode), "invoke-virtual");
     EXPECT_STREQ(dexpp_opcode_name(0x00), "nop");
     EXPECT_STREQ(dexpp_opcode_name(0x73), "unused-73");
+    EXPECT_STREQ(dexpp_opcode_name(0xff), "const-method-type");
+    EXPECT_STREQ(dexpp_opcode_name(0x16e), "invoke-virtual") << "only the low 8 bits count";
 
     dexpp_instruction_array_free(insns, count);
     dexpp_method_free(main);

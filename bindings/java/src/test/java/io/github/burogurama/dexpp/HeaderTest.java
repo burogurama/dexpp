@@ -79,11 +79,18 @@ class HeaderTest {
             }
             for (String param : m.group(3).split(",")) {
                 String p = param.trim();
-                types.add(
+                Class<?> type =
                         javaType(
                                 p.substring(
                                         0,
-                                        p.length() - p.replaceAll(".*?(\\w+)$", "$1").length())));
+                                        p.length() - p.replaceAll(".*?(\\w+)$", "$1").length()));
+                // On macOS arm64 the caller must widen a small argument, and optimized C code
+                // relies on it. Java widens a byte as a signed number, so 0x90 would arrive as
+                // 0xffffff90.
+                assertTrue(
+                        type != byte.class && type != short.class,
+                        m.group(2) + ": use uint32_t for the argument '" + p + "'");
+                types.add(type);
             }
             expected.put(m.group(2), types);
         }

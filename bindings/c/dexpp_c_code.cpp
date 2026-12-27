@@ -493,7 +493,7 @@ void dexpp_instruction_array_free(DexppInstruction *insns, size_t count)
     std::free(insns);
 }
 
-const char *dexpp_opcode_name(uint8_t opcode)
+const char *dexpp_opcode_name(uint32_t opcode)
 {
     // Copies with a final NUL, built once (thread-safe static initialization).
     static const std::array<std::string, 256> names = [] {
@@ -502,7 +502,7 @@ const char *dexpp_opcode_name(uint8_t opcode)
             out[op] = std::string(dex::opcode_name(static_cast<uint8_t>(op)));
         return out;
     }();
-    return names[opcode].c_str();
+    return names[opcode & 0xff].c_str();
 }
 
 char *dexpp_instruction_to_string(const DexppInstruction *insn)

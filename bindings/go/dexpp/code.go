@@ -581,7 +581,7 @@ func (m *Method) Instructions() []Instruction {
 // "invoke-virtual" for 0x6e. An opcode the format does not use gives
 // "unused-XX", with the byte in hex.
 func OpcodeName(opcode uint8) string {
-	return C.GoString(C.dexpp_opcode_name(C.uint8_t(opcode)))
+	return C.GoString(C.dexpp_opcode_name(C.uint32_t(opcode)))
 }
 
 // ToString writes one instruction as text: the opcode name, then its

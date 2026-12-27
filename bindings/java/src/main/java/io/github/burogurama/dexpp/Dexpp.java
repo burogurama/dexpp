@@ -20,7 +20,7 @@ public final class Dexpp {
      *     in hex
      */
     public static String opcodeName(int opcode) {
-        String name = Mem.cString(Native.dexpp_opcode_name((byte) opcode));
+        String name = Mem.cString(Native.dexpp_opcode_name(opcode));
         return name == null ? "" : name;
     }
 

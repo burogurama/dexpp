@@ -841,8 +841,9 @@ DEXPP_C_API DexppInstruction *dexpp_method_instructions(const DexppMethod *m, si
 DEXPP_C_API void dexpp_instruction_array_free(DexppInstruction *insns, size_t count);
 
 /** The name of a Dalvik opcode byte, such as "invoke-virtual". An unused
- *  opcode gives "unused-XX". The string is static: do not free it. */
-DEXPP_C_API const char *dexpp_opcode_name(uint8_t opcode);
+ *  opcode gives "unused-XX". Only the low 8 bits of `opcode` count. The string
+ *  is static: do not free it. */
+DEXPP_C_API const char *dexpp_opcode_name(uint32_t opcode);
 
 /** One instruction as text: the opcode name, then its operands, with pool
  *  operands as raw indices (`string@12`). A `kind` this header does not list

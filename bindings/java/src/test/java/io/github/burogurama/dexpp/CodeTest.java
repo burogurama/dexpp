@@ -140,11 +140,21 @@ class CodeTest {
                         0x6e,
                         "invoke-virtual",
                         0x73,
-                        "unused-73");
+                        "unused-73",
+                        0x80,
+                        "neg-double",
+                        0x90,
+                        "add-int",
+                        0xff,
+                        "const-method-type");
         for (Map.Entry<Integer, String> e : names.entrySet()) {
             assertEquals(e.getValue(), Dexpp.opcodeName(e.getKey()));
         }
         assertEquals("invoke-virtual", Dexpp.opcodeName(0x16e), "only the low 8 bits count");
+        assertEquals("const-method-type", Dexpp.opcodeName(-1), "only the low 8 bits count");
+        for (int opcode = 0; opcode < 256; opcode++) {
+            assertFalse(Dexpp.opcodeName(opcode).isEmpty(), "opcode " + opcode);
+        }
         try (AnalysisContext ctx = dex("classes.dex")) {
             List<String> rendered = new ArrayList<>();
             for (Instruction insn : method(cls(ctx, "LTestDex;"), "helloDex").instructions()) {

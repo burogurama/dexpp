@@ -76,6 +76,15 @@ more than once, the first entry counts, as before.
   slower. A project that adds dex++ with `add_subdirectory` still chooses its
   own build type. The wheels were always optimized.
 
+### Java: a crash on macOS with Apple Silicon
+
+- `Dexpp.opcodeName` stopped the program for an opcode from 0x80 up, such as
+  `add-int`, when the library was built with optimization. On this system the
+  caller of a C function must widen a small argument, and Java did it as for a
+  signed number.
+- Breaking, C: `dexpp_opcode_name` takes a `uint32_t` instead of a `uint8_t`.
+  Only the low 8 bits count. A C or C++ program compiles as before.
+
 ### Build
 
 - CI now builds the shared C++ library (`DEXPP_BUILD_SHARED`) on Linux with

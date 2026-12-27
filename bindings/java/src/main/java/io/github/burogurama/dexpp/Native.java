@@ -1,7 +1,6 @@
 package io.github.burogurama.dexpp;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 import static java.lang.foreign.ValueLayout.JAVA_SHORT;
@@ -964,9 +963,9 @@ final class Native {
     }
 
     private static final MethodHandle dexpp_opcode_name =
-            downcall("dexpp_opcode_name", ADDRESS, JAVA_BYTE);
+            downcall("dexpp_opcode_name", ADDRESS, JAVA_INT);
 
-    static MemorySegment dexpp_opcode_name(byte opcode) {
+    static MemorySegment dexpp_opcode_name(int opcode) {
         try {
             return (MemorySegment) dexpp_opcode_name.invokeExact(opcode);
         } catch (Throwable t) {
