@@ -26,6 +26,7 @@
 #include "dexpp_access_flags.hpp"
 #include "dexpp_bytes.hpp"
 #include "dexpp_errors.hpp"
+#include "dexpp_gil.hpp"
 #include "model/model.hpp"
 
 namespace py = pybind11;
@@ -34,6 +35,7 @@ namespace {
 
 using dex::model::Dex;
 using dexpp_py::ContiguousBytes;
+using dexpp_py::without_gil;
 
 /** The index of the class with this descriptor, or -1. */
 long class_index(const Dex &dex, std::string_view descriptor)
@@ -127,7 +129,9 @@ void register_model(py::module_ &m)
                 ContiguousBytes bytes(data);
                 dex::model::ReadOptions options;
                 options.debug_info = debug_info;
-                auto result = dex::model::read(bytes.bytes(), options);
+                auto read = [&] { return dex::model::read(bytes.bytes(), options); };
+                // Another thread can change a bytearray, but not a bytes object.
+                auto result = bytes.can_change() ? read() : without_gil(read);
                 if (!result)
                     dexpp_py::raise(result.error());
                 return std::move(*result);
@@ -139,7 +143,7 @@ void register_model(py::module_ &m)
             [](const std::string &path, bool debug_info) {
                 dex::model::ReadOptions options;
                 options.debug_info = debug_info;
-                auto result = dex::model::read_file(path, options);
+                auto result = without_gil([&] { return dex::model::read_file(path, options); });
                 if (!result)
                     dexpp_py::raise(result.error());
                 return std::move(*result);

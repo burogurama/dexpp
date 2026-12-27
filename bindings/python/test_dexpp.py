@@ -15,7 +15,10 @@ import io
 import os
 import pickle
 import re
+import sys
 import tempfile
+import threading
+import time
 import types
 import zipfile
 
@@ -2421,6 +2424,133 @@ def test_type_aliases_exist_at_runtime():
     for field in annotated.fields:
         assert isinstance(field.initial_value, dexpp.AnnotationValue)
     assert not isinstance(object(), dexpp.AnnotationValue)
+
+
+def _lets_other_threads_run(prepare, call, seconds=20.0, attempts=None):
+    """Whether another Python thread can run while call(prepare()) runs.
+
+    The switch interval is so long that Python never takes the lock away from
+    this thread.  So the other thread, which waits for nothing but the lock, can
+    run only if the call gives the lock up.  A call can be over before the other
+    thread wakes up, so this tries again until it succeeds or time runs out."""
+    interval = sys.getswitchinterval()
+    deadline = time.monotonic() + seconds
+    try:
+        while time.monotonic() < deadline and attempts != 0:
+            argument = prepare()
+            ran = []
+            gate = threading.Lock()
+            gate.acquire()
+
+            def wait_then_run():
+                with gate:
+                    ran.append(True)
+
+            other = threading.Thread(target=wait_then_run)
+            other.start()
+            sys.setswitchinterval(1000)
+            gate.release()
+            call(argument)
+            if ran:
+                return True
+            sys.setswitchinterval(interval)
+            other.join()
+            attempts = None if attempts is None else attempts - 1
+        return False
+    finally:
+        sys.setswitchinterval(interval)
+
+
+def test_slow_calls_let_other_threads_run():
+    dex, apk = "tests/data/shapes.dex", "tests/data/refs.apk"
+    with open(dex, "rb") as f:
+        data = f.read()
+
+    def context():
+        return dexpp.AnalysisContext.from_dex(dex)
+
+    def package():
+        return dexpp.Apk.open(apk)
+
+    slow_calls = {
+        "from_dex": (lambda: None, lambda _: dexpp.AnalysisContext.from_dex(dex)),
+        "from_dex_files": (lambda: None, lambda _: dexpp.AnalysisContext.from_dex_files([dex])),
+        "from_apk": (lambda: None, lambda _: dexpp.AnalysisContext.from_apk("tests/data/app.apk")),
+        "strings": (context, lambda c: c.strings()),
+        "call_graph": (context, lambda c: c.call_graph),
+        "class_hierarchy": (context, lambda c: c.class_hierarchy),
+        "xrefs": (context, lambda c: c.xrefs),
+        "Apk.open": (lambda: None, lambda _: dexpp.Apk.open(apk)),
+        "Apk.analysis": (lambda: dexpp.Apk.open("tests/data/app.apk"), lambda a: a.analysis()),
+        "Apk.manifest": (package, lambda a: a.manifest),
+        "Apk.resources": (package, lambda a: a.resources),
+        "Apk.resolve_string": (package, lambda a: a.resolve_string(0x7F010000)),
+        "Model.read": (lambda: None, lambda _: dexpp.Model.read(data)),
+        "Model.read_file": (lambda: None, lambda _: dexpp.Model.read_file(dex)),
+    }
+    for name, (prepare, call) in slow_calls.items():
+        assert _lets_other_threads_run(prepare, call), name
+
+
+def test_short_calls_keep_the_lock():
+    # Giving the lock up can cost 5 ms when another thread is busy, so a loop
+    # over short calls must not do it: neither a call that is always short, nor
+    # reading a result that is built already.
+    ctx = dexpp.AnalysisContext.from_dex("tests/data/shapes.dex")
+    apk = dexpp.Apk.open("tests/data/refs.apk")
+    with open("tests/data/shapes.dex", "rb") as f:
+        changeable = bytearray(f.read())
+    for built in (ctx.call_graph, ctx.class_hierarchy, ctx.xrefs, apk.manifest, apk.resources):
+        assert built is not None
+
+    short_calls = {
+        "find_class": lambda _: ctx.find_class("LShapes;"),
+        "call_graph": lambda _: ctx.call_graph,
+        "class_hierarchy": lambda _: ctx.class_hierarchy,
+        "xrefs": lambda _: ctx.xrefs,
+        "Apk.manifest": lambda _: apk.manifest,
+        "Apk.resources": lambda _: apk.resources,
+        "Apk.resolve_string": lambda _: apk.resolve_string(0x7F010000),
+        # Another thread could change the bytes while they are read.
+        "Model.read of a bytearray": lambda _: dexpp.Model.read(changeable),
+    }
+    for name, call in short_calls.items():
+        assert not _lets_other_threads_run(lambda: None, call, attempts=100), name
+
+
+def test_heavy_work_in_several_threads_gives_the_same_results():
+    def work(results, i):
+        apk = dexpp.Apk.open("tests/data/multidex.apk")
+        ctx = apk.analysis(threads=1)
+        results[i] = (
+            [c.descriptor for c in ctx.classes()],
+            len(ctx.call_graph.edges),
+            ctx.xrefs.referenced_strings(),
+        )
+
+    expected = [None]
+    work(expected, 0)
+    results = [None] * 8
+    threads = [threading.Thread(target=work, args=(results, i)) for i in range(len(results))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == expected * len(results)
+
+    # Several threads that ask one context for the same thing get one object.
+    ctx = dexpp.AnalysisContext.from_apk("tests/data/multidex.apk")
+    graphs = [None] * 8
+
+    def ask(i):
+        graphs[i] = ctx.call_graph
+
+    threads = [threading.Thread(target=ask, args=(i,)) for i in range(len(graphs))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert all(graph is graphs[0] for graph in graphs)
 
 
 def main():

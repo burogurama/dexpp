@@ -11,6 +11,7 @@
 
 #include "analysis_context_impl.hpp"
 #include "apk_loader.hpp"
+#include "build_state.hpp"
 #include "call_graph_builder.hpp"
 #include "cfg_builder.hpp"
 #include "class_hierarchy_builder.hpp"
@@ -603,20 +604,28 @@ AnalysisContextImpl::find_class_index(std::string_view descriptor) const
 
 const CallGraph &AnalysisContextImpl::get_call_graph() const
 {
-    std::call_once(call_graph_flag, [this] { call_graph_cache.emplace(build_call_graph(*this)); });
+    std::call_once(call_graph_flag, [this] {
+        call_graph_cache.emplace(build_call_graph(*this));
+        call_graph_built.store(true, std::memory_order_release);
+    });
     return *call_graph_cache;
 }
 
 const ClassHierarchy &AnalysisContextImpl::get_class_hierarchy() const
 {
-    std::call_once(class_hierarchy_flag,
-                   [this] { class_hierarchy_cache.emplace(build_class_hierarchy(*this)); });
+    std::call_once(class_hierarchy_flag, [this] {
+        class_hierarchy_cache.emplace(build_class_hierarchy(*this));
+        class_hierarchy_built.store(true, std::memory_order_release);
+    });
     return *class_hierarchy_cache;
 }
 
 const Xrefs &AnalysisContextImpl::get_xrefs() const
 {
-    std::call_once(xrefs_flag, [this] { xrefs_cache.emplace(build_xrefs(*this)); });
+    std::call_once(xrefs_flag, [this] {
+        xrefs_cache.emplace(build_xrefs(*this));
+        xrefs_built.store(true, std::memory_order_release);
+    });
     return *xrefs_cache;
 }
 
@@ -709,6 +718,21 @@ AnalysisContextImpl::method_handle_of(std::size_t dex_idx, uint32_t handle_index
     if (kind <= MethodHandleKind::InstanceGet)
         return {kind, field_id_of(dex_idx, h.field_or_method_id)};
     return {kind, method_id_of(dex_idx, h.field_or_method_id)};
+}
+
+bool BuildState::has_call_graph(const AnalysisContext &ctx)
+{
+    return ctx.impl_->call_graph_built.load(std::memory_order_acquire);
+}
+
+bool BuildState::has_class_hierarchy(const AnalysisContext &ctx)
+{
+    return ctx.impl_->class_hierarchy_built.load(std::memory_order_acquire);
+}
+
+bool BuildState::has_xrefs(const AnalysisContext &ctx)
+{
+    return ctx.impl_->xrefs_built.load(std::memory_order_acquire);
 }
 
 } // namespace detail

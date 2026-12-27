@@ -24,6 +24,7 @@ namespace dex::apk {
 
 namespace detail {
 struct ApkImpl;
+struct ApkBuildState;
 } // namespace detail
 
 /** A loaded Android package.  Holds the archive, as a mapped file or as bytes in
@@ -157,6 +158,8 @@ class Apk
     std::expected<AnalysisContext, Error> analysis(const ApkLoadOptions &options = {}) const;
 
   private:
+    friend struct detail::ApkBuildState;
+
     explicit Apk(std::shared_ptr<detail::ApkImpl> impl);
     std::shared_ptr<detail::ApkImpl> impl_;
 };

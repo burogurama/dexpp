@@ -1,10 +1,12 @@
 #include "apk/apk.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <string_view>
 
 #include "analysis/apk_loader.hpp"
+#include "apk/apk_build_state.hpp"
 #include "apk/axml.hpp"
 #include "raw/shared_bytes.hpp"
 #include "raw/zip.hpp"
@@ -20,7 +22,9 @@ struct ApkImpl
      *  to from_buffer(). */
     std::string label;
 
+    // Each *_built flag is set last, when the result is complete.
     mutable std::once_flag manifest_flag;
+    mutable std::atomic<bool> manifest_built{false};
     mutable std::optional<Manifest> manifest_cache;
     /** Set, by the same call_once, when the archive has a manifest entry that
      *  cannot be used.  Empty when the manifest decoded and when the archive
@@ -38,6 +42,7 @@ struct ApkImpl
     mutable std::vector<CachedAnalysis> analysis_cache;
 
     mutable std::once_flag resources_flag;
+    mutable std::atomic<bool> resources_built{false};
     mutable std::optional<ResourceTable> resources_cache;
     /** As manifest_error, for resources.arsc. */
     mutable std::optional<Error> resources_error;
@@ -103,6 +108,51 @@ std::expected<std::optional<std::vector<uint8_t>>, Error> read_first_entry(const
     return std::move(*data);
 }
 
+/** Fill the manifest or the reason why it cannot be used. */
+void decode_manifest(const Apk &apk, const ApkImpl &impl)
+{
+    constexpr std::string_view kName = "AndroidManifest.xml";
+    auto data = read_first_entry(impl, kName);
+    if (!data.has_value()) {
+        impl.manifest_error = std::move(data.error());
+        return;
+    }
+    if (!data->has_value())
+        return; // no manifest: nothing to return, and no error
+    auto doc = axml::parse(std::span<const uint8_t>(**data));
+    if (!doc.has_value()) {
+        impl.manifest_error = Error{ErrorCode::InvalidXml, impl.label + ": " + std::string(kName) +
+                                                               ": " + doc.error().message};
+        return;
+    }
+    // Boolean and integer attributes may be resource references; the
+    // resource table resolves them (resources() has its own once_flag).
+    // A table that cannot be decoded resolves nothing: the manifest is
+    // still returned, and resources_error() tells about the table.
+    impl.manifest_cache.emplace(std::move(*doc), apk.resources());
+}
+
+/** Fill the resource table or the reason why it cannot be used. */
+void decode_resources(const ApkImpl &impl)
+{
+    constexpr std::string_view kName = "resources.arsc";
+    auto data = read_first_entry(impl, kName);
+    if (!data.has_value()) {
+        impl.resources_error = std::move(data.error());
+        return;
+    }
+    if (!data->has_value())
+        return; // no resource table: nothing to return, and no error
+    auto table = ResourceTable::parse(std::span<const uint8_t>(**data));
+    if (!table.has_value()) {
+        impl.resources_error =
+            Error{ErrorCode::InvalidResources,
+                  impl.label + ": " + std::string(kName) + ": " + table.error().message};
+        return;
+    }
+    impl.resources_cache.emplace(std::move(*table));
+}
+
 } // namespace
 
 std::expected<Apk, Error> Apk::open(const std::string &path)
@@ -143,26 +193,8 @@ std::optional<std::vector<uint8_t>> Apk::read(std::string_view name) const
 const Manifest *Apk::manifest() const
 {
     std::call_once(impl_->manifest_flag, [this] {
-        constexpr std::string_view kName = "AndroidManifest.xml";
-        auto data = read_first_entry(*impl_, kName);
-        if (!data.has_value()) {
-            impl_->manifest_error = std::move(data.error());
-            return;
-        }
-        if (!data->has_value())
-            return; // no manifest: nothing to return, and no error
-        auto doc = axml::parse(std::span<const uint8_t>(**data));
-        if (!doc.has_value()) {
-            impl_->manifest_error =
-                Error{ErrorCode::InvalidXml,
-                      impl_->label + ": " + std::string(kName) + ": " + doc.error().message};
-            return;
-        }
-        // Boolean and integer attributes may be resource references; the
-        // resource table resolves them (resources() has its own once_flag).
-        // A table that cannot be decoded resolves nothing: the manifest is
-        // still returned, and resources_error() tells about the table.
-        impl_->manifest_cache.emplace(std::move(*doc), resources());
+        decode_manifest(*this, *impl_);
+        impl_->manifest_built.store(true, std::memory_order_release);
     });
     return impl_->manifest_cache.has_value() ? &*impl_->manifest_cache : nullptr;
 }
@@ -191,22 +223,8 @@ std::expected<AnalysisContext, Error> Apk::analysis(const ApkLoadOptions &option
 const ResourceTable *Apk::resources() const
 {
     std::call_once(impl_->resources_flag, [this] {
-        constexpr std::string_view kName = "resources.arsc";
-        auto data = read_first_entry(*impl_, kName);
-        if (!data.has_value()) {
-            impl_->resources_error = std::move(data.error());
-            return;
-        }
-        if (!data->has_value())
-            return; // no resource table: nothing to return, and no error
-        auto table = ResourceTable::parse(std::span<const uint8_t>(**data));
-        if (!table.has_value()) {
-            impl_->resources_error =
-                Error{ErrorCode::InvalidResources,
-                      impl_->label + ": " + std::string(kName) + ": " + table.error().message};
-            return;
-        }
-        impl_->resources_cache.emplace(std::move(*table));
+        decode_resources(*impl_);
+        impl_->resources_built.store(true, std::memory_order_release);
     });
     return impl_->resources_cache.has_value() ? &*impl_->resources_cache : nullptr;
 }
@@ -230,6 +248,16 @@ const SigningInfo &Apk::signing() const
     std::call_once(impl_->signing_flag,
                    [this] { impl_->signing_cache = parse_signing_info(impl_->span()); });
     return impl_->signing_cache;
+}
+
+bool detail::ApkBuildState::has_manifest(const Apk &apk)
+{
+    return apk.impl_->manifest_built.load(std::memory_order_acquire);
+}
+
+bool detail::ApkBuildState::has_resources(const Apk &apk)
+{
+    return apk.impl_->resources_built.load(std::memory_order_acquire);
 }
 
 } // namespace dex::apk

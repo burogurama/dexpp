@@ -28,6 +28,7 @@ class ContiguousBytes
     {
         if (PyObject_GetBuffer(data.ptr(), &view_, PyBUF_C_CONTIGUOUS) == 0) {
             has_view_ = true;
+            can_change_ = PyBytes_CheckExact(data.ptr()) == 0;
             bytes_ = std::span<const uint8_t>(static_cast<const uint8_t *>(view_.buf),
                                               static_cast<std::size_t>(view_.len));
             return;
@@ -50,9 +51,15 @@ class ContiguousBytes
 
     std::span<const uint8_t> bytes() const { return bytes_; }
 
+    /** True when Python code can change the bytes while this object exists: they
+     *  belong to a bytearray or another writable buffer, or to a view of one.
+     *  Then the GIL must be held while they are read. */
+    bool can_change() const { return can_change_; }
+
   private:
     Py_buffer view_{};
     bool has_view_ = false;
+    bool can_change_ = false;
     py::object copy_;
     std::span<const uint8_t> bytes_;
 };

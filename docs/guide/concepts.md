@@ -223,6 +223,20 @@ Reading from one analysis context on several threads at the same time is
 safe, including the first read that builds a cached structure. In Go, the same
 is true for several goroutines.
 
+In **Python**, only one thread runs Python code at a time. dexpp lets the other
+threads run during its slow calls, so a program can analyse several APKs at
+once, one per thread. These are the slow calls:
+
+- loading a DEX file or an APK, and `apk.analysis()`;
+- building the call graph, the class hierarchy or the cross-references, which
+  happens the first time you read them;
+- decoding the manifest or the resource table, also the first time;
+- `ctx.strings()`, and `Model.read()` of a `bytes` object or of a file.
+
+Every other call is short and keeps the other threads waiting. So do the
+methods that work on a whole `Model`, such as `write()`, because another
+thread could change the model in the middle of them.
+
 Loading an APK can use several threads. By default dex++ picks the number of
 threads by itself: it uses them to decompress the DEX files of a large APK,
 and later to build the call graph and the cross-references. Ask for one thread

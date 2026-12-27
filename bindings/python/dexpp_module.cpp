@@ -42,15 +42,21 @@
 #include <string>
 #include <vector>
 
+#include "analysis/build_state.hpp"
+#include "apk/apk_build_state.hpp"
 #include "dex.hpp"
 #include "dexpp_access_flags.hpp"
 #include "dexpp_bytes.hpp"
 #include "dexpp_enums.hpp"
 #include "dexpp_errors.hpp"
+#include "dexpp_gil.hpp"
 
 namespace py = pybind11;
 using namespace dex;
 using namespace dex::apk;
+using dex::apk::detail::ApkBuildState;
+using dex::detail::BuildState;
+using dexpp_py::without_gil;
 
 /** Registers the dex::model editable-DEX bindings (dexpp_model_py.cpp). */
 void register_model(py::module_ &m);
@@ -101,6 +107,14 @@ py::object annotation_value_to_py(const AnnotationValue &v)
 // same fields, where every view is a std::string, and it is copied into its
 // twin at the moment it becomes a Python object.  The Python object then owns
 // all its data and needs nothing else alive.
+// Decode the APK's resource table on the first call, without the GIL.  Reading
+// it afterwards returns at once.
+void decode_resources(const Apk &apk)
+{
+    if (!ApkBuildState::has_resources(apk))
+        without_gil([&] { (void)apk.resources(); });
+}
+
 namespace owned {
 
 struct StringLoad
@@ -1175,7 +1189,7 @@ PYBIND11_MODULE(dexpp, m)
         .def_static(
             "from_dex",
             [](const std::string &path) {
-                auto result = AnalysisContext::from_dex(path);
+                auto result = without_gil([&] { return AnalysisContext::from_dex(path); });
                 if (!result.has_value())
                     dexpp_py::raise(result.error());
                 return std::move(result.value());
@@ -1184,7 +1198,7 @@ PYBIND11_MODULE(dexpp, m)
         .def_static(
             "from_dex_files",
             [](const std::vector<std::string> &paths) {
-                auto result = AnalysisContext::from_dex_files(paths);
+                auto result = without_gil([&] { return AnalysisContext::from_dex_files(paths); });
                 if (!result.has_value())
                     dexpp_py::raise(result.error());
                 return std::move(result.value());
@@ -1193,7 +1207,8 @@ PYBIND11_MODULE(dexpp, m)
         .def_static(
             "from_apk",
             [](const std::string &path, unsigned threads) {
-                auto result = AnalysisContext::from_apk(path, {.threads = threads});
+                auto result = without_gil(
+                    [&] { return AnalysisContext::from_apk(path, {.threads = threads}); });
                 if (!result.has_value())
                     dexpp_py::raise(result.error());
                 return std::move(result.value());
@@ -1206,7 +1221,7 @@ PYBIND11_MODULE(dexpp, m)
         .def("classes", &AnalysisContext::classes)
         .def("strings",
              [](const AnalysisContext &ctx) {
-                 auto v = ctx.strings();
+                 auto v = without_gil([&] { return ctx.strings(); });
                  return std::vector<std::string>(v.begin(), v.end());
              })
         .def(
@@ -1218,12 +1233,32 @@ PYBIND11_MODULE(dexpp, m)
                 return py::cast(std::move(*cls));
             },
             py::arg("descriptor"))
-        .def_property_readonly("call_graph", &AnalysisContext::call_graph,
-                               py::return_value_policy::reference_internal)
-        .def_property_readonly("class_hierarchy", &AnalysisContext::class_hierarchy,
-                               py::return_value_policy::reference_internal)
-        .def_property_readonly("xrefs", &AnalysisContext::xrefs,
-                               py::return_value_policy::reference_internal);
+        // Built on first use, without the GIL; later reads return at once and
+        // keep it (see without_gil).
+        .def_property_readonly(
+            "call_graph",
+            [](const AnalysisContext &ctx) -> const CallGraph & {
+                if (!BuildState::has_call_graph(ctx))
+                    without_gil([&] { (void)ctx.call_graph(); });
+                return ctx.call_graph();
+            },
+            py::return_value_policy::reference_internal)
+        .def_property_readonly(
+            "class_hierarchy",
+            [](const AnalysisContext &ctx) -> const ClassHierarchy & {
+                if (!BuildState::has_class_hierarchy(ctx))
+                    without_gil([&] { (void)ctx.class_hierarchy(); });
+                return ctx.class_hierarchy();
+            },
+            py::return_value_policy::reference_internal)
+        .def_property_readonly(
+            "xrefs",
+            [](const AnalysisContext &ctx) -> const Xrefs & {
+                if (!BuildState::has_xrefs(ctx))
+                    without_gil([&] { (void)ctx.xrefs(); });
+                return ctx.xrefs();
+            },
+            py::return_value_policy::reference_internal);
 
     // ===== APK layer =====
 
@@ -1414,7 +1449,7 @@ PYBIND11_MODULE(dexpp, m)
         .def_static(
             "open",
             [](const std::string &path) {
-                auto result = Apk::open(path);
+                auto result = without_gil([&] { return Apk::open(path); });
                 if (!result.has_value())
                     dexpp_py::raise(result.error());
                 return std::move(result.value());
@@ -1445,6 +1480,8 @@ PYBIND11_MODULE(dexpp, m)
             py::arg("name"))
         .def_property_readonly("manifest",
                                [](const Apk &apk) -> py::object {
+                                   if (!ApkBuildState::has_manifest(apk))
+                                       without_gil([&] { (void)apk.manifest(); });
                                    const Manifest *m_ = apk.manifest();
                                    if (!m_) {
                                        // None for an APK without a manifest;
@@ -1460,7 +1497,7 @@ PYBIND11_MODULE(dexpp, m)
         .def(
             "analysis",
             [](const Apk &apk, unsigned threads) {
-                auto result = apk.analysis({.threads = threads});
+                auto result = without_gil([&] { return apk.analysis({.threads = threads}); });
                 if (!result.has_value())
                     dexpp_py::raise(result.error());
                 return std::move(result.value());
@@ -1470,6 +1507,7 @@ PYBIND11_MODULE(dexpp, m)
             "per threads value.")
         .def_property_readonly("resources",
                                [](const Apk &apk) -> py::object {
+                                   decode_resources(apk);
                                    const ResourceTable *rt = apk.resources();
                                    if (!rt) {
                                        // As for the manifest: None only when
@@ -1484,6 +1522,7 @@ PYBIND11_MODULE(dexpp, m)
         .def(
             "resolve_string",
             [](const Apk &apk, uint32_t ref) -> py::object {
+                decode_resources(apk);
                 auto s = apk.resolve_string(ref);
                 if (!s.has_value()) {
                     // The same rule as Apk.resources, which this goes through.

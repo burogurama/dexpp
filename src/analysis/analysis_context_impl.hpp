@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -101,14 +102,18 @@ struct AnalysisContextImpl : public std::enable_shared_from_this<AnalysisContext
                                std::equal_to<>>
         class_index;
 
+    // Each *_built flag is set last, when the result is complete.
     mutable std::once_flag call_graph_flag;
     mutable std::optional<CallGraph> call_graph_cache;
+    mutable std::atomic<bool> call_graph_built{false};
 
     mutable std::once_flag class_hierarchy_flag;
     mutable std::optional<ClassHierarchy> class_hierarchy_cache;
+    mutable std::atomic<bool> class_hierarchy_built{false};
 
     mutable std::once_flag xrefs_flag;
     mutable std::optional<Xrefs> xrefs_cache;
+    mutable std::atomic<bool> xrefs_built{false};
 
     /** Full "(...)ret" prototype descriptors, keyed by (dex_idx << 32) | proto_idx. */
     mutable std::mutex proto_cache_mutex;

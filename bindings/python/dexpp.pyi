@@ -1798,6 +1798,9 @@ class AnalysisContext:
 
     On Linux and macOS a file is mapped, not read into memory. So do not write into it
     while the context or an object from it is in use. Deleting the file is safe.
+
+    Loading a file, and building a whole-program structure, let other Python threads
+    run in the meantime.
     """
 
     @staticmethod

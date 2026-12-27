@@ -62,6 +62,10 @@ more than once, the first entry counts, as before.
   The file must not be changed while it is in use; deleting it is safe. The
   analysis of a DEX file always worked this way. On Windows the file is still
   read, now into one block of memory instead of two.
+- Python: the slow calls let other Python threads run: loading a file, building
+  the call graph, the class hierarchy or the cross-references, decoding the
+  manifest or the resource table, `AnalysisContext.strings()`, and reading a
+  `Model`. Before, threads that analysed different APKs waited for each other.
 - Decoding instructions takes about a third less time and memory, and building
   control-flow graphs about a quarter less time. Threads that read different
   methods of one DEX file no longer wait for each other.

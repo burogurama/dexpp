@@ -20,6 +20,7 @@ namespace dex {
 namespace detail {
 struct AnalysisContextImpl;
 struct ApkLoader;
+struct BuildState;
 } // namespace detail
 
 /** How an APK's DEX files are loaded by AnalysisContext::from_apk / from_apk_buffer
@@ -142,6 +143,7 @@ class AnalysisContext
 
   private:
     friend struct detail::ApkLoader;
+    friend struct detail::BuildState;
 
     explicit AnalysisContext(std::shared_ptr<detail::AnalysisContextImpl> impl);
 
