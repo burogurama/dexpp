@@ -22,14 +22,19 @@ jobs:
           # Clang needs >= 19: earlier Clang reports __cpp_concepts=201907,
           # which guards out libstdc++'s <expected>. Clang 19 bumped the macro,
           # so both compilers build against libstdc++.
+          #
+          # One of the two builds is not optimized and has assertions; the
+          # other is the default build, as users get it.
           - compiler: gcc
             cc: gcc-13
             cxx: g++-13
             clang_version: ""
+            build_type: Debug
           - compiler: clang
             cc: clang-19
             cxx: clang++-19
             clang_version: "19"
+            build_type: ""
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -50,8 +55,8 @@ jobs:
       # are also linked against the shared C++ library and run by ctest.
       - name: Configure
         run: >
-          cmake -S . -B build -DDEXPP_WERROR=ON -DDEXPP_BUILD_C_SHARED=ON
-          -DDEXPP_BUILD_SHARED=ON
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DDEXPP_WERROR=ON -DDEXPP_BUILD_C_SHARED=ON -DDEXPP_BUILD_SHARED=ON
       - name: Build
         run: cmake --build build -j
       - name: Test
@@ -85,7 +90,9 @@ jobs:
       # dexpp.dll) is built here too, and ctest runs the documentation's C++
       # examples linked against it.
       - name: Configure
-        run: cmake -S . -B build -DDEXPP_WERROR=ON -DDEXPP_BUILD_SHARED=ON
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DDEXPP_WERROR=ON
+          -DDEXPP_BUILD_SHARED=ON
       - name: Build
         run: cmake --build build -j --config Debug
       - name: Test
@@ -102,7 +109,7 @@ jobs:
       - name: Install toolchain
         run: sudo apt-get update && sudo apt-get install -y g++-13
       - name: Configure
-        run: cmake -S . -B build -DDEXPP_SANITIZE=address,undefined
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DDEXPP_SANITIZE=address,undefined
       - name: Build
         run: cmake --build build -j
       - name: Test
@@ -141,7 +148,7 @@ jobs:
       - name: Lower ASLR entropy for TSan
         run: sudo sysctl -w vm.mmap_rnd_bits=28
       - name: Configure
-        run: cmake -S . -B build -DDEXPP_SANITIZE=thread
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DDEXPP_SANITIZE=thread
       - name: Build
         run: cmake --build build -j
       - name: Test
@@ -177,6 +184,7 @@ jobs:
       - name: Build extension in place
         run: |
           cmake -S . -B build -DDEXPP_BUILD_PYTHON=ON -DDEXPP_WERROR=ON \
+            -DDEXPP_BUILD_TESTS=OFF -DDEXPP_BUILD_C=OFF \
             -DPYTHON_EXECUTABLE="$(python -c 'import sys; print(sys.executable)')"
           cmake --build build -j --config Release
       - name: Run binding tests

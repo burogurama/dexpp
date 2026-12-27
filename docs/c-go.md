@@ -45,6 +45,9 @@ C++ runtime: `-lstdc++` on Linux, `-lc++` on macOS.
 cc tool.c -Ibindings/c build/libdexpp_c.a build/libdexpp_core.a -lstdc++ -lm -o tool
 ```
 
+The libraries are optimized unless you choose another build type, for example
+with `-DCMAKE_BUILD_TYPE=Debug`.
+
 With Visual Studio the libraries are `dexpp_c.lib` and `dexpp_core.lib`, in
 the folder of the configuration you built (for example `build/Release`).
 

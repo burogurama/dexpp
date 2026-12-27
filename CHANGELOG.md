@@ -70,6 +70,11 @@ more than once, the first entry counts, as before.
   control-flow graphs about a quarter less time. Threads that read different
   methods of one DEX file no longer wait for each other.
 - Building the cross-references takes about a fifth less time.
+- A build without a `CMAKE_BUILD_TYPE` is now optimized (`Release`). Before, it
+  had no optimization at all. The build commands in the documentation for C++,
+  Go and Java gave such a build on Linux and macOS, and it was 3 to 11 times
+  slower. A project that adds dex++ with `add_subdirectory` still chooses its
+  own build type. The wheels were always optimized.
 
 ### Build
 

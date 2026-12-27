@@ -8,6 +8,17 @@ project(dex++ VERSION ${DEXPP_VERSION})
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Optimize unless told otherwise.  With Makefiles or Ninja and no build type,
+# CMake compiles without any optimization, and dex++ is then 3 to 11 times
+# slower.  Two cases keep their own choice: a project that adds dex++ with
+# add_subdirectory, and a generator that builds several configurations (Visual
+# Studio, Xcode), where --config chooses.
+get_property(DEXPP_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT CMAKE_BUILD_TYPE AND NOT DEXPP_MULTI_CONFIG AND CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    message(STATUS "No CMAKE_BUILD_TYPE given: building dex++ as Release (optimized)")
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Release, Debug, RelWithDebInfo or MinSizeRel" FORCE)
+endif()
+
 option(DEXPP_BUILD_PYTHON "Build the dexpp Python extension module" OFF)
 option(DEXPP_BUILD_TESTS "Build the unit tests and demo CLI" ON)
 option(DEXPP_BUILD_C "Build the C ABI shim (bindings/c, for Go/cgo and other FFI)" ON)
@@ -277,6 +288,13 @@ if(DEXPP_BUILD_TESTS)
         target_link_libraries(unit_tests dexpp_c)
     endif()
     target_compile_options(unit_tests PRIVATE ${DEXPP_WARNING_FLAGS})
+    # GCC 13 with optimization warns here about std::variant members that it
+    # takes for uninitialized.  They are not: Clang, and GCC without
+    # optimization, agree with the code.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        set_source_files_properties(tests/model/build_test.cc tests/model/validate_test.cc
+                                    PROPERTIES COMPILE_OPTIONS -Wno-maybe-uninitialized)
+    endif()
 
     include(GoogleTest)
     gtest_discover_tests(unit_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

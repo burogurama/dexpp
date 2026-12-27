@@ -73,6 +73,9 @@ ctest --test-dir build --output-on-failure   # run from the project root
 ./build/main_test tests/data/classes.dex     # demo disassembler
 ```
 
+The build is optimized unless you choose another build type. While working on
+the library, `-DCMAKE_BUILD_TYPE=Debug` compiles faster and turns on assertions.
+
 The Python module can also be built in-tree for development:
 
 ```bash

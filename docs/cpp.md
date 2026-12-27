@@ -30,6 +30,12 @@ project. With `FetchContent`:
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Without a build type, CMake compiles everything without optimization, and
+# dex++ is then several times slower.
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
 include(FetchContent)
 FetchContent_Declare(
     dexpp
@@ -46,7 +52,7 @@ target_link_libraries(my_tool PRIVATE dexpp_core)
 ```
 
 With a checkout inside your source tree, `add_subdirectory(dexpp)` does the
-same.
+same. Your project chooses the build type in both cases.
 
 `dexpp_core` is a static library. It contains its only dependency, the
 libdeflate decompressor, so nothing else needs to be linked.
@@ -272,6 +278,9 @@ cmake -S . -B build
 cmake --build build -j
 ctest --test-dir build --output-on-failure   # run from the repository root
 ```
+
+The build is optimized unless you choose another build type.
+`-DCMAKE_BUILD_TYPE=Debug` compiles faster and turns on assertions.
 
 With Visual Studio, which builds several configurations, name one:
 `cmake --build build -j --config Debug` and `ctest --test-dir build -C Debug`.
